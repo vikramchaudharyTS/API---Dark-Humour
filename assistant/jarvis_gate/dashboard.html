@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis control</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#000,#f4f4f4);--soft:light-dark(#6b6b6b,#a0a0a0);--line:light-dark(#d9d9d9,#2e2e2e);--fill:light-dark(#f2f2f2,#1b1b1b);--red:#e4002b;--on:#fff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;display:grid;grid-template-rows:auto auto minmax(0,1fr)}
+h1,h2,p{margin:0}
+h1{font-size:30px;line-height:1.05;font-weight:800;letter-spacing:-.02em}
+h2{font-size:17px;font-weight:800}
+header{display:flex;align-items:center;gap:16px;padding:14px 20px;border-top:10px solid var(--ink);border-bottom:1px solid var(--line)}
+header p{color:var(--soft);flex:1}
+button,input,select,textarea{font:inherit;color:inherit;border-radius:0;min-height:44px}
+button{border:2px solid var(--ink);background:var(--bg);padding:0 18px;font-weight:700;cursor:pointer}
+button.main{background:var(--ink);color:var(--bg)}
+button.stop{background:var(--red);border-color:var(--red);color:var(--on)}
+button.small{min-height:44px;padding:0 12px;border-width:1px;font-weight:500}
+button:disabled{opacity:.5;cursor:default}
+input,select,textarea{border:1px solid var(--soft);background:var(--bg);padding:8px 12px;width:100%}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+[hidden]{display:none!important}
+#warn{background:var(--red);color:var(--on);padding:10px 20px;font-size:15px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,440px);min-height:0}
+#talk{display:grid;grid-template-rows:minmax(0,1fr) auto;border-right:1px solid var(--line);min-height:0}
+#log{overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:14px;overscroll-behavior:contain}
+.msg{max-width:68ch;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.you{align-self:flex-end;background:var(--ink);color:var(--bg);padding:10px 14px}
+.msg.notification{border:2px solid var(--ink);padding:10px 14px}
+.msg.activity{color:var(--soft);font-size:14px}
+#compose{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:14px 20px;border-top:1px solid var(--line)}
+#compose textarea{resize:none;height:46px}
+aside{overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:28px}
+.empty,.note{color:var(--soft);font-size:15px}
+.ask{background:var(--fill);border-top:6px solid var(--red);padding:14px;margin-top:12px;display:grid;gap:10px}
+.ask pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.5;font-family:inherit;max-height:46vh;overflow-y:auto}
+.ask .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.error{color:light-dark(#b80022,#ff6b82);font-size:15px}
+.grant{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
+#audit{font-size:14px;overflow-wrap:anywhere}
+#audit div{padding:7px 0;border-bottom:1px solid var(--line)}
+#audit time{color:var(--soft)}
+#login{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;padding:20px;z-index:2}
+#login form{display:grid;gap:14px;width:min(360px,100%)}
+@media(max-width:800px){body{height:auto;display:block}main{display:flex;flex-direction:column}aside{order:-1;border-bottom:1px solid var(--line)}#talk{border:0}#log{max-height:60vh}header{flex-wrap:wrap;justify-content:space-between}header p{order:3;flex-basis:100%}#history{display:none}}
+</style>
+</head>
+<body>
+<header><h1>Jarvis</h1><p id="status">Connecting</p><button id="resume" hidden>Resume</button><button id="stop" class="stop">Stop everything</button></header>
+<div id="warn" role="alert" hidden></div>
+<main>
+  <section id="talk" aria-label="Conversation">
+    <div id="log" aria-live="polite"></div>
+    <form id="compose"><textarea id="text" aria-label="Message" placeholder="Ask Jarvis for something" maxlength="20000"></textarea><button class="main">Send</button></form>
+  </section>
+  <aside>
+    <section><h2>Needs your permission</h2><p class="empty" id="none">Nothing is waiting.</p><div id="asks"></div></section>
+    <section><h2>Allowed for now</h2><p class="empty" id="nogrants">No standing permissions.</p><div id="grants"></div></section>
+    <section id="history"><h2>What Jarvis did</h2><div id="audit"></div></section>
+  </aside>
+</main>
+<div id="login" hidden><form id="signin"><h1>Jarvis</h1><label for="pin">Your PIN</label><input id="pin" type="password" autocomplete="off" autofocus><button class="main">Sign in</button><p class="error" id="loginerror"></p><p class="note">Don't let the browser save this PIN. If it fills in by itself, it no longer protects you.</p></form></div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
+let since=0,timer;
+const cards=new Map();
+
+async function call(path,body){
+  const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const data=await r.json();
+  if(r.status===401){$('login').hidden=false;$('pin').focus();throw new Error('')}
+  if(!r.ok)throw new Error(data.error);
+  return data;
+}
+const span=m=>m<60?m+' minutes':m<1440?m/60+(m===60?' hour':' hours'):m/1440+(m===1440?' day':' days');
+
+function card(p){
+  const box=make('div','ask'),pre=make('pre','',p.preview);
+  box.append(pre);
+  if(p.why)box.append(make('p','note','Why you are asked: '+p.why));
+  if(p.reason)box.append(make('p','note','Jarvis says: '+p.reason));
+  let choice;
+  if(p.grant_minutes){
+    choice=make('select');choice.setAttribute('aria-label','How long to allow this');
+    const what=p.grant_group?p.grant_group+' control':'this, to the same target';
+    choice.append(new Option('Just this once',0));
+    for(const m of [10,30,60,480,1440,10080])if(m<=p.grant_minutes)choice.append(new Option(`Allow ${what} for ${span(m)}`,m));
+    box.append(choice);
+  }
+  const pin=make('input');pin.type='password';pin.autocomplete='off';pin.placeholder='PIN to approve';pin.setAttribute('aria-label','PIN to approve');
+  const row=make('div','row'),yes=make('button','main','Approve'),no=make('button','','Deny'),err=make('p','error');
+  row.append(yes,no);box.append(pin,row,err);
+  const send=async approve=>{
+    yes.disabled=no.disabled=true;err.textContent='';
+    try{await call('/api/decide',{id:p.id,approve,pin:pin.value,grant_minutes:approve&&choice?Number(choice.value):0});box.remove()}
+    catch(e){err.textContent=e.message}
+    pin.value='';yes.disabled=no.disabled=false;poll();
+  };
+  yes.onclick=()=>send(true);no.onclick=()=>send(false);
+  pin.onkeydown=e=>{if(e.key==='Enter')send(true)};
+  return box;
+}
+
+const words={auto:'Did',granted:'Did, already allowed',asked:'Asked for',approved:'You approved',denied:'You denied',refused:'Refused',finished:'Finished',failed:'Failed',stopped:'Stopped',resumed:'Resumed',revoked:'Permission removed',pin_locked:'PIN locked',tampered:'Altered request blocked',file_changed:'File changed, blocked',connection_refused:'Connection refused',started:'Gate started'};
+function auditRow(a){
+  const d=JSON.parse(a.data),row=make('div');
+  row.append(make('time','',new Date(a.ts*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'  '));
+  row.append((words[a.event]||a.event)+' '+(d.action||'')+(d.why||d.error?': '+(d.why||d.error):'')+(d.args&&d.args!=='{}'?' '+d.args.slice(0,160):'')+(d.via?' ('+d.via+')':''));
+  return row;
+}
+
+async function poll(){
+  clearTimeout(timer);
+  try{
+    const s=await call('/api/state?since='+since);
+    $('login').hidden=true;
+    $('status').textContent=(s.demo?'Demo accounts. ':'')+(s.paused?'Stopped. Everything is refused.':s.pending.length?s.pending.length+' waiting for you':'Running');
+    $('stop').hidden=s.paused;$('resume').hidden=!s.paused;
+    $('warn').hidden=!s.problems.length;$('warn').textContent=s.problems.length?'The lock is not active: '+s.problems.join('; '):'';
+    const log=$('log'),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<80;
+    for(const m of s.messages){since=m.id;log.append(make('div','msg '+m.kind,m.text))}
+    if(s.messages.length&&atEnd)log.scrollTop=log.scrollHeight;
+    const live=new Set(s.pending.map(p=>p.id));
+    for(const [id,c] of cards)if(!live.has(id)){c.remove();cards.delete(id)}
+    for(const p of s.pending)if(!cards.has(p.id)){const c=card(p);cards.set(p.id,c);$('asks').append(c)}
+    $('none').hidden=!!s.pending.length;$('nogrants').hidden=!!s.grants.length;
+    $('grants').replaceChildren(...s.grants.map(g=>{const r=make('div','grant'),b=make('button','small','Remove');b.onclick=async()=>{await call('/api/revoke',{id:g.id});poll()};r.append(make('span','',`${g.label}, until ${new Date(g.expires*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'})}. Used ${g.uses} times.`),b);return r}));
+    $('audit').replaceChildren(...s.audit.map(auditRow));
+    document.title=s.pending.length?`(${s.pending.length}) Jarvis control`:'Jarvis control';
+  }catch(e){if(e.message)$('status').textContent='Not connected to the gate'}
+  timer=setTimeout(poll,1500);
+}
+
+$('signin').onsubmit=async e=>{e.preventDefault();try{await call('/api/login',{pin:$('pin').value});$('loginerror').textContent='';poll()}catch(x){$('loginerror').textContent=x.message}$('pin').value=''};
+$('compose').onsubmit=async e=>{e.preventDefault();const t=$('text').value;if(!t.trim())return;$('text').value='';await call('/api/chat',{text:t});$('log').scrollTop=1e9;poll()};
+$('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('compose').requestSubmit()}};
+$('stop').onclick=async()=>{await call('/api/stop',{});poll()};
+$('resume').onclick=()=>{const p=prompt('PIN to resume');if(p)call('/api/resume',{pin:p}).then(poll,e=>alert(e.message))};
+poll();
+}
+</script>
+</body>
+</html>

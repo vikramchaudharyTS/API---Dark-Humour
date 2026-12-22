@@ -1,0 +1,38 @@
+# Your settings for the gatekeeper. Only you can read this file; the AI can't.
+# These can make Jarvis stricter. Nothing here can loosen the rules in policy.py.
+
+[gate]
+mode = "dev"                      # "locked" after running deploy/install_macos.sh
+# agent_uid = 450                 # filled in by the installer
+workspace = "~/JarvisWorkspace"   # Jarvis can read and write here freely
+readable_folders = ["~/Movies"]   # Jarvis can read here, never write
+always_ask = []                   # e.g. ["files.read", "telegram.send"]
+approval_minutes = 60             # how long a request waits for you
+dashboard_port = 8765
+dashboard_hosts = []              # extra addresses for the dashboard, e.g. a Tailscale name
+
+[bot]                             # your phone remote: create a bot with @BotFather
+token = ""
+owner_id = 0                      # your numeric Telegram id (login-telegram prints it)
+
+[telegram]                        # your own account; api_id and api_hash from https://my.telegram.org
+enabled = false
+api_id = 0
+api_hash = ""
+
+[youtube]
+enabled = false
+audited = false                   # true once Google has approved your API project; until then uploads stay locked private
+
+[screen]                          # mouse, keyboard and screenshots on this computer
+enabled = false
+
+[phone]                           # Android with USB debugging on
+enabled = false
+serial = ""                       # only needed with several devices (adb devices)
+
+[video]
+whisper_model = "small"           # tiny, base, small, medium, large-v3
+
+[web]
+brave_api_key = ""                # only the local model needs this; Claude has its own search

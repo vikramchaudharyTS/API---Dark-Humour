@@ -1,0 +1,109 @@
+"""Turns the gate's action list into model tools, and runs the calls."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from jarvis_common.schema import SchemaError, obj, validate
+
+TEXT = {"type": "string", "minLength": 1, "maxLength": 4000}
+
+
+@dataclass
+class Result:
+    text: str
+    error: bool = False
+    image: dict | None = None
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    schema: dict
+    run: object = field(repr=False)
+
+
+def quote_untrusted(source: str, text: str) -> str:
+    """Mark text written by strangers. The marker can't be closed from the inside."""
+    return f'<untrusted source="{source}">\n{text.replace("</untrusted", "<\\/untrusted")}\n</untrusted>'
+
+
+def describe_outcome(action: str, outcome: dict) -> Result:
+    status = outcome["status"]
+    if status == "done":
+        output = outcome.get("output", "done")
+        if isinstance(output, dict) and "image" in output:
+            return Result(output.get("note", "OK"), image=output)
+        text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False, indent=1)
+        return Result(quote_untrusted(action, text) if outcome.get("untrusted") else text)
+    if status == "pending":
+        return Result(f"Not done yet. {outcome['note']} (request {outcome['id']})", error=True)
+    return Result(f"{status}: {outcome.get('error', '')}", error=True)
+
+
+class Toolbox:
+    """The tools one brain may use.
+
+    private: whether this brain may see the owner's private data (always true for the local model).
+    only:    optional {action: required arguments}, used to box in automatic Telegram replies.
+    """
+
+    def __init__(self, gate, memory, private: bool, only: dict[str, dict] | None = None, delegate=None):
+        self.gate, self.private = gate, private
+        self.asked: set[str] = set()  # requests still waiting for the owner
+        self.screen = False
+        self.tools: dict[str, Tool] = {}
+        for item in gate.call("manifest"):
+            action = item["action"]
+            if only is not None and action not in only:
+                continue
+            if item["hidden"]:
+                self.screen = True
+                continue
+            if item["private"] and not private:
+                continue
+            schema = item["schema"]
+            if item["asks"]:  # let the model say why; the owner sees it marked as Jarvis's words
+                schema = {**schema, "properties": {**schema["properties"], "why": {"type": "string", "maxLength": 300, "description": "One short sentence for the owner: why you want this."}}}
+            note = " The owner must approve this." if item["asks"] else ""
+            self._add(action.replace(".", "_"), item["description"] + note, schema, self._runner(action, (only or {}).get(action, {})))
+        if only is None:
+            self._add("remember", "Save one lasting fact the owner told you or asked you to keep.", obj(fact=TEXT), lambda fact: memory.save(fact, private))
+            self._add("recall", "Search saved facts. An empty query lists recent ones.", obj(query={"type": "string", "maxLength": 300}),
+                      lambda query: memory.search(query, private))
+            self._add("forget", "Delete a saved fact by id.", obj(id={"type": "integer"}), lambda id: memory.forget(id, private))
+        if delegate:
+            self._add("delegate_private", "Hand a task that needs the owner's private data (Telegram, personal files) to the local model on this computer. "
+                      "Give the full task in words. It answers the owner directly and you do not see the answer.", obj(task=TEXT), delegate)
+
+    def _add(self, name, description, schema, run) -> None:
+        self.tools[name] = Tool(name, description, schema, run)
+
+    def _runner(self, action: str, fixed: dict):
+        def run(why: str = "", **args):
+            for key, value in fixed.items():
+                if args.get(key) != value:
+                    return Result(f"only {key}={value} is allowed here", error=True)
+            return self.act(action, args, why)
+        return run
+
+    def act(self, action: str, args: dict, why: str = "") -> Result:
+        outcome = self.gate.request(action, args, why)
+        if outcome["status"] == "pending":
+            self.asked.add(outcome["id"])
+        return describe_outcome(action, outcome)
+
+    def run(self, name: str, args) -> Result:
+        tool = self.tools.get(name)
+        if tool is None:
+            return Result(f"there is no tool called {name}", error=True)
+        try:
+            validate(args, tool.schema)
+            result = tool.run(**args)
+        except SchemaError as err:
+            return Result(json.dumps({"INVALID_INPUT": str(err)}), error=True)
+        except (RuntimeError, OSError) as err:
+            return Result(str(err), error=True)
+        return result if isinstance(result, Result) else Result(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))

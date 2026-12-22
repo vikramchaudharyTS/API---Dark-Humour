@@ -1,0 +1,2 @@
+# The brain (runs as its own restricted user)
+anthropic>=2.25,<3

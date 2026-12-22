@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# real settings, keys and sessions never belong in git
+gate.toml
+brain.toml
+brain.env
+*.session
+*.db
+client_secret*.json
+youtube_token.json

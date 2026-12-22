@@ -1,0 +1,5 @@
+# Optional voice client (runs as you)
+faster-whisper>=1.1
+sounddevice>=0.5
+numpy>=2
+pyttsx3>=2.98; sys_platform != "darwin"

@@ -1,0 +1,144 @@
+import http.server
+import json
+import os
+import shutil
+import stat
+import subprocess
+import threading
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from jarvis_gate.connectors import web as web_module
+from jarvis_gate.connectors.computer import Mac
+from jarvis_gate.connectors.phone import Phone
+from jarvis_gate.connectors.video import Video, ass_file, caption_groups
+from jarvis_gate.connectors.web import Web, html_to_text, public_address
+from jarvis_gate.connectors.youtube import upload_body, upload_preview
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+
+@pytest.fixture
+def clip(home):
+    """12 s of video: 4 s tone, 4 s silence, 4 s tone."""
+    path = home / "Movies/talk.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=25:d=12", "-f", "lavfi", "-i", "sine=f=300:d=12",
+                    "-af", "volume='if(between(t,4,8),0,0.05)':eval=frame", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(path)], check=True)
+    return str(path)
+
+
+def words(*_):
+    return [{"start": i * 0.5, "end": i * 0.5 + 0.4, "text": f"word{i}", "words": [{"start": i * 0.5, "end": i * 0.5 + 0.4, "word": f"word{i}"}]} for i in range(24)]
+
+
+@needs_ffmpeg
+def test_shorts_are_vertical_captioned_and_the_right_length(config, clip):
+    video = Video(config, transcriber=words)
+    with pytest.raises(ValueError, match="transcribe"):
+        video.make_shorts(clip, [{"start": 0, "end": 3, "title": "x"}])
+    assert video.transcribe(clip)["lines"][0] == "[0.0-0.4] word0"
+    made = video.make_shorts(clip, [{"start": 1, "end": 4, "title": "Hook: / one"}, {"start": 5, "end": 7.5, "title": "two"}])
+    for item, seconds in zip(made, (3, 2.5)):
+        info = video.probe(item["file"])
+        assert (info["width"], info["height"]) == (1080, 1920) and abs(info["seconds"] - seconds) < 0.15 and info["has_audio"]
+    plain = video.make_shorts(clip, [{"start": 1, "end": 2, "title": "plain"}], captions=False, layout="crop")
+    assert video.probe(plain[0]["file"])["height"] == 1920
+    with pytest.raises(ValueError):
+        video.make_shorts(clip, [{"start": 1, "end": 60, "title": "too far"}], captions=False)
+
+
+@needs_ffmpeg
+def test_improve_cuts_silence_and_keeps_the_original(config, clip):
+    before = os.path.getsize(clip), os.path.getmtime(clip)
+    result = Video(config).improve(clip, denoise=True, cut_silence=True)
+    assert 8 <= result["seconds_after"] <= 8.8
+    assert (os.path.getsize(clip), os.path.getmtime(clip)) == before
+
+
+def test_captions_are_relative_grouped_and_cannot_inject_styling():
+    spoken = [{"start": 10 + i, "end": 10.9 + i, "word": w} for i, w in enumerate(["a", "b", "c", "{\\b1}d"])]
+    groups = caption_groups(spoken, 10, 14)
+    assert groups[0][0] == 0 and groups[0][2] == "a b c" and len(groups) == 2
+    assert "{" not in ass_file(groups).split("[Events]")[1]
+
+
+def test_scheduled_upload_rules():
+    video = {"file": "x", "title": "t", "description": "d", "privacy": "private", "made_for_kids": False, "contains_synthetic_media": False}
+    later = (datetime.now(timezone.utc) + timedelta(days=1)).astimezone(timezone(timedelta(hours=5, minutes=30)))
+    assert upload_body({**video, "publish_at": later.isoformat()})["status"]["publishAt"] == later.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for bad in ({"publish_at": later.isoformat(), "privacy": "public"}, {"publish_at": "2020-01-01T00:00:00+00:00"}, {"publish_at": later.replace(tzinfo=None).isoformat()}):
+        with pytest.raises(ValueError):
+            upload_body({**video, **bad})
+
+
+def test_upload_card_warns_when_youtube_will_lock_it_private():
+    video = {"file": "x", "title": "t", "description": "", "privacy": "public", "made_for_kids": False, "contains_synthetic_media": False}
+    assert "lock these as private" in upload_preview([video], audited=False) and "lock" not in upload_preview([video])
+
+
+def test_phone_text_cannot_become_a_command(tmp_path):
+    fake = tmp_path / "adb"
+    fake.write_text(f'#!/bin/sh\nshift\necho "$@" >> {tmp_path}/log\n')
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    phone = Phone(adb=str(fake))
+    phone.type("hi there; reboot $(id)")
+    phone.tap(10, 20)
+    assert (tmp_path / "log").read_text().splitlines() == ["input text 'hi%sthere;%sreboot%s$(id)'", "input tap 10 20"]
+    for bad in ("com.app; reboot", "x"):
+        with pytest.raises(ValueError):
+            phone.open_app(bad)
+
+
+def test_shell_reports_failure_and_hides_the_gates_environment(config, monkeypatch):
+    monkeypatch.setenv("SECRET_TOKEN", "leak")
+    mac = Mac(config)
+    assert "leak" not in mac.shell("env")
+    with pytest.raises(RuntimeError, match="exit code 3"):
+        mac.shell("exit 3")
+    with pytest.raises(RuntimeError, match="stopped after 1"):
+        mac.shell("sleep 30", timeout=1)
+
+
+def test_shell_leaves_nothing_running(config, home):
+    Mac(config).shell(f"(sleep 1; touch {home}/late) >/dev/null 2>&1 &")
+    threading.Event().wait(1.5)
+    assert not (home / "late").exists()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "10.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "0.0.0.0"])
+def test_web_cannot_reach_your_own_network(host):
+    with pytest.raises(ValueError, match="private"):
+        public_address(host, 80)
+
+
+def test_fetch_reads_text_and_rechecks_redirects(gate, config, monkeypatch):
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302 if self.path == "/go" else 200)
+            self.send_header("Location", "http://169.254.169.254/latest") if self.path == "/go" else None
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<head><title>T</title><script>bad()</script></head><p>Hello&nbsp;<b>you</b></p>")
+        log_message = lambda *a: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    web, port = Web(config, gate.store), server.server_address[1]
+    web._resolve = lambda host, p: "127.0.0.1" if host == "site.test" else web_module.public_address(host, p)
+    page = web.fetch(f"http://site.test:{port}/")
+    assert "Hello" in page and "bad()" not in page
+    with pytest.raises(ValueError, match="private"):
+        web.fetch(f"http://site.test:{port}/go")
+    server.shutdown()
+
+
+def test_search_results_become_openable(gate, config):
+    config.brave_api_key = "k"
+    web = Web(config, gate.store)
+    web._get = lambda url, headers, redirects: (json.dumps({"web": {"results": [{"title": "A", "url": "https://a.example/", "description": "<b>x</b>"}]}}), "")
+    assert web.search("a")[0]["summary"] == "x"
+    assert gate.store.query("SELECT url FROM urls") == [{"url": "https://a.example/"}]
+
+
+def test_html_to_text():
+    assert html_to_text("<div>a<br>b</div><style>x</style>") == "a\nb"

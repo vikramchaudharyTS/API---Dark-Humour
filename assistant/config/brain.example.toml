@@ -1,0 +1,22 @@
+# Settings for the thinking part. Jarvis's user may read this; no secrets here.
+
+[brain]
+name = "Jarvis"
+personality = "Direct, quick and dry-witted. Talk like a capable friend, not a help desk."
+mode = "hybrid"                     # hybrid: Claude thinks, private data stays with the local model
+                                    # cloud:  everything goes to Claude (no local model needed)
+                                    # local:  everything stays on this computer
+cloud_model = "claude-opus-5-6"
+cloud_effort = "medium"             # low, medium, high, xhigh, max
+local_model = "qwen3.5:27b"         # any Ollama model with tool support that fits your memory
+local_context = 32768
+
+[telegram]
+watch = "off"                       # off, notify (tell me about new messages), reply (may answer some chats)
+reply_to = []                       # chat ids Jarvis may draft replies for; the gate still asks you first
+about = ""                          # e.g. "Busy filming until 6 pm, free after"
+
+# [[schedule]]
+# at = "09:05"
+# days = ["mon", "tue", "wed", "thu", "fri"]
+# prompt = "Summarise unread Telegram messages and how my last 5 videos are doing."

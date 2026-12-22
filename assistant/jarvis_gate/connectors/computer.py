@@ -1,0 +1,234 @@
+"""This computer: apps, Shortcuts, AppleScript, shell, and the screen itself."""
+
+from __future__ import annotations
+
+import base64
+import io
+import math
+import os
+import signal
+import subprocess
+import sys
+import time
+import types
+
+MAX_OUTPUT = 30_000
+SCREEN_LONG_EDGE = 1366  # what the model sees; clicks are scaled back up
+
+
+def _capture(args: list[str], timeout: int = 60, text_in: str | None = None) -> str:
+    """Run a program and its children, and make sure none of them outlive it."""
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SHELL") if k in os.environ}
+    process = subprocess.Popen(args, stdin=subprocess.PIPE if text_in is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True, env=env, cwd=os.path.expanduser("~"))
+    try:
+        output, _ = process.communicate(text_in, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"stopped after {timeout} seconds") from None
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    if len(output) > MAX_OUTPUT:
+        output = output[:MAX_OUTPUT] + f"\n… cut, {len(output):,} characters in total"
+    if process.returncode:
+        raise RuntimeError(f"exit code {process.returncode}\n{output}")
+    return output or "(no output)"
+
+
+def sandbox_profile(config) -> str:
+    """macOS: even an approved command can't read the gate's keys or touch its code."""
+    quote = lambda path: '"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return (f"(version 1)(allow default)(deny file-read* file-write* (subpath {quote(config.data_dir)}))"
+            f"(deny file-write* (subpath {quote(config.code_dir)}))")
+
+
+class Mac:
+    def __init__(self, config):
+        self._cfg = config
+
+    def open_app(self, name: str) -> str:
+        if name.startswith("-"):
+            raise ValueError("not an app name")
+        _capture(["open", "-a", name])
+        return f"opened {name}"
+
+    def open_url(self, url: str) -> str:
+        if not url.startswith(("https://", "http://")):
+            raise ValueError("only http(s) addresses")
+        _capture(["open", url] if sys.platform == "darwin" else ["xdg-open", url])
+        return "opened"
+
+    def list_shortcuts(self) -> list[str]:
+        return _capture(["shortcuts", "list"]).splitlines()
+
+    def run_shortcut(self, name: str, input: str = "") -> str:
+        if name not in self.list_shortcuts():
+            raise ValueError("no shortcut with exactly that name")
+        return _capture(["shortcuts", "run", name, *(["-i", "-"] if input else [])], 120, input or None)
+
+    def applescript(self, script: str) -> str:
+        return _capture(["osascript", "-"], 120, script)
+
+    def shell(self, command: str, timeout: int = 60) -> str:
+        args = ["/bin/sh", "-c", command]
+        if sys.platform == "darwin":
+            args = ["sandbox-exec", "-p", sandbox_profile(self._cfg), *args]
+        return _capture(args, timeout)
+
+
+_KEYS = {"return": "enter", "page_up": "pageup", "page_down": "pagedown", "backspace": "backspace", "escape": "esc"}
+
+
+class Screen:
+    """Executes Claude's computer-toolset actions. Coordinates arrive in screenshot pixels."""
+
+    def __init__(self):
+        # pyautogui loads an unused helper that exits the whole program when Tk is missing,
+        # which is normal for Homebrew's Python. A stand-in keeps the gate alive.
+        sys.modules.setdefault("mouseinfo", types.ModuleType("mouseinfo")).MouseInfoWindow = None
+        import pyautogui  # needs a display, so only loaded when screen control is on
+
+        self._gui = pyautogui
+        pyautogui.PAUSE = 0.05  # FAILSAFE stays on: slam the mouse into a corner to abort
+
+    def _size(self) -> tuple[int, int, float]:
+        width, height = self._gui.size()
+        return width, height, min(1.0, SCREEN_LONG_EDGE / max(width, height))
+
+    def _point(self, coordinate):
+        if coordinate is None:
+            return None
+        width, height, scale = self._size()
+        x, y = coordinate
+        if x > width * scale or y > height * scale:
+            raise ValueError("coordinate is outside the screenshot")
+        return min(round(x / scale), width - 1), min(round(y / scale), height - 1)
+
+    def _keys(self, combo: str) -> list[str]:
+        meta = "command" if sys.platform == "darwin" else "win"
+        names = {**_KEYS, "super": meta, "cmd": meta, "meta": meta, "control": "ctrl"}
+        keys = [names.get(part.casefold(), part.casefold()) for part in (combo.split("+") if combo != "+" else ["+"])]
+        for key in keys:
+            if key not in self._gui.KEYBOARD_KEYS:
+                raise ValueError(f"unknown key: {key}")
+        return keys
+
+    def _holding(self, combo, action) -> None:
+        keys = self._keys(combo) if combo else []
+        for key in keys:
+            self._gui.keyDown(key)
+        try:
+            action()
+        finally:
+            for key in reversed(keys):
+                self._gui.keyUp(key)
+
+    @staticmethod
+    def _grab():
+        from PIL import ImageGrab
+
+        return ImageGrab.grab()
+
+    @staticmethod
+    def _png(image) -> dict:
+        buffer = io.BytesIO()
+        image.convert("RGB").save(buffer, "PNG", optimize=True)
+        return {"image": base64.b64encode(buffer.getvalue()).decode(), "media_type": "image/png"}
+
+    def screenshot(self) -> dict:
+        width, height, scale = self._size()
+        return self._png(self._grab().resize((round(width * scale), round(height * scale))))
+
+    def zoom(self, region) -> dict:
+        x0, y0, x1, y1 = region
+        width, height, scale = self._size()
+        if not (x0 < x1 <= math.ceil(width * scale) and y0 < y1 <= math.ceil(height * scale)):
+            raise ValueError("bad region")
+        image = self._grab()
+        ratio = image.width / (width * scale)  # Retina captures have more pixels than points
+        crop = image.crop([round(v * ratio) for v in region])
+        factor = SCREEN_LONG_EDGE / max(crop.size)
+        return self._png(crop.resize((max(1, round(crop.width * factor)), max(1, round(crop.height * factor)))))
+
+    def _click(self, coordinate, text, button="left", clicks=1) -> str:
+        point = self._point(coordinate) or (None, None)
+        self._holding(text, lambda: self._gui.click(*point, clicks=clicks, interval=0.08, button=button))
+        return "OK"
+
+    def left_click(self, coordinate=None, text=""):
+        return self._click(coordinate, text)
+
+    def right_click(self, coordinate=None, text=""):
+        return self._click(coordinate, text, "right")
+
+    def middle_click(self, coordinate=None, text=""):
+        return self._click(coordinate, text, "middle")
+
+    def double_click(self, coordinate=None, text=""):
+        return self._click(coordinate, text, clicks=2)
+
+    def triple_click(self, coordinate=None, text=""):
+        return self._click(coordinate, text, clicks=3)
+
+    def left_click_drag(self, start_coordinate, coordinate, text=""):
+        start, end = self._point(start_coordinate), self._point(coordinate)
+
+        def drag():
+            self._gui.moveTo(*start)
+            self._gui.dragTo(*end, duration=0.4, button="left")
+        self._holding(text, drag)
+        return "OK"
+
+    def left_mouse_down(self):
+        self._gui.mouseDown()
+        return "OK"
+
+    def left_mouse_up(self):
+        self._gui.mouseUp()
+        return "OK"
+
+    def mouse_move(self, coordinate):
+        self._gui.moveTo(*self._point(coordinate))
+        return "OK"
+
+    def cursor_position(self):
+        scale, position = self._size()[2], self._gui.position()
+        return f"X={round(position[0] * scale)}, Y={round(position[1] * scale)}"
+
+    def scroll(self, scroll_direction, scroll_amount, coordinate=None, text=""):
+        if coordinate is not None:
+            self._gui.moveTo(*self._point(coordinate))
+        amount = scroll_amount if scroll_direction in ("up", "right") else -scroll_amount
+        turn = self._gui.scroll if scroll_direction in ("up", "down") else self._gui.hscroll
+        self._holding(text, lambda: turn(amount))
+        return "OK"
+
+    def type(self, text):
+        if text.isascii():
+            self._gui.write(text, interval=0.01)
+            return "OK"
+        if sys.platform != "darwin":
+            raise ValueError("only plain ASCII text can be typed on this system")
+        # Key events can't produce emoji or most scripts, so paste, then restore the clipboard.
+        before = subprocess.run(["pbpaste"], capture_output=True).stdout
+        subprocess.run(["pbcopy"], input=text.encode(), check=True)
+        self._gui.hotkey("command", "v")
+        time.sleep(0.3)
+        subprocess.run(["pbcopy"], input=before)
+        return "OK"
+
+    def key(self, text, repeat=1):
+        keys = self._keys(text)
+        for _ in range(repeat):
+            self._gui.hotkey(*keys)
+        return "OK"
+
+    def hold_key(self, text, duration):
+        self._holding(text, lambda: time.sleep(duration))
+        return "OK"
+
+    def wait(self, duration):
+        time.sleep(duration)
+        return "OK"

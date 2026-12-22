@@ -1,0 +1,81 @@
+"""Which files Jarvis may touch. Every path is fully resolved first, so '..' and
+symlinks can't be used to walk out of an allowed folder."""
+
+from __future__ import annotations
+
+import os
+from enum import Enum
+from pathlib import Path
+
+
+class Zone(Enum):
+    WORKSPACE = "workspace"
+    READABLE = "readable"
+    OTHER = "other"
+    PROTECTED = "protected"
+
+
+# Relative to the owner's home. Refused even with approval through the file tools.
+PROTECTED_HOME = (
+    ".ssh", ".gnupg", ".aws", ".config/gcloud", ".config/anthropic", ".kube", ".docker", ".netrc", ".password-store",
+    "Library/Keychains", "Library/Cookies", "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Firefox", "Library/Application Support/Telegram Desktop",
+    "Library/Group Containers", "Library/Safari", "Library/LaunchAgents",
+    ".config/google-chrome", ".mozilla",
+)
+
+
+def resolve(path: str, config) -> Path:
+    expanded = Path(os.path.expanduser(path))
+    if not expanded.is_absolute():
+        expanded = config.workspace / expanded
+    return Path(os.path.realpath(expanded))
+
+
+def _inside(path: Path, root: Path) -> bool:
+    # macOS disks ignore case by default, so ~/.SSH is ~/.ssh.
+    a, b = str(path).casefold(), str(Path(os.path.realpath(root))).casefold()
+    return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+
+
+def zone(path: Path, config) -> Zone:
+    protected = [config.data_dir, config.code_dir, *(Path.home() / p for p in PROTECTED_HOME)]
+    if any(_inside(path, p) for p in protected) or path.name.casefold().startswith(".env"):
+        return Zone.PROTECTED
+    if _inside(path, config.workspace):
+        return Zone.WORKSPACE
+    if any(_inside(path, root) for root in config.readable_roots):
+        return Zone.READABLE
+    return Zone.OTHER
+
+
+def contains_protected(path: Path, config) -> bool:
+    protected = [config.data_dir, config.code_dir, *(Path.home() / p for p in PROTECTED_HOME)]
+    return any(_inside(Path(os.path.realpath(p)), path) for p in protected)
+
+
+def raw_paths(action: str, args: dict) -> list[str]:
+    if action.startswith("files."):
+        return [args["path"]]
+    if action.startswith("video."):
+        return [args["file"]]
+    if action == "youtube.upload":
+        return [video["file"] for video in args["videos"]]
+    return []
+
+
+def paths_in(action: str, args: dict) -> list[Path]:
+    """Resolved paths used by a request (relative ones are filled in by the gate first)."""
+    return [Path(os.path.realpath(os.path.expanduser(p))) for p in raw_paths(action, args)]
+
+
+def absolutise(action: str, args: dict, config) -> dict:
+    """Return args with every path replaced by its fully resolved absolute form, so what
+    the owner reads in the approval is exactly what will be used."""
+    if action.startswith("files."):
+        return {**args, "path": str(resolve(args["path"], config))}
+    if action.startswith("video."):
+        return {**args, "file": str(resolve(args["file"], config))}
+    if action == "youtube.upload":
+        return {**args, "videos": [{**v, "file": str(resolve(v["file"], config))} for v in args["videos"]]}
+    return args

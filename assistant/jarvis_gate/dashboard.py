@@ -1,0 +1,155 @@
+"""The owner's control panel at http://127.0.0.1:8765 (this computer only by default)."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from .core import Gate, Refused
+from .policy import RULES, Level
+
+PAGE = Path(__file__).with_name("dashboard.html")
+SESSION_HOURS = 12
+
+
+class Dashboard:
+    def __init__(self, gate: Gate, problems: list[str]):
+        self.gate, self.config, self.problems = gate, gate.config, problems
+        self._sessions: dict[str, float] = {}
+        self.hosts = {f"127.0.0.1:{self.config.dashboard_port}", f"localhost:{self.config.dashboard_port}", *self.config.dashboard_hosts}
+
+    def start(self) -> ThreadingHTTPServer:
+        dashboard = self
+
+        class Handler(_Handler):
+            panel = dashboard
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", self.config.dashboard_port), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True, name="dashboard").start()
+        return self.server
+
+    def login(self, pin: str) -> str:
+        if not self.gate.pin.check(pin):
+            locked = self.gate.pin.locked_for()
+            raise Refused(f"Too many wrong PINs. Try again in {locked // 60 + 1} min." if locked else "Wrong PIN.")
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        self._sessions = {t: e for t, e in self._sessions.items() if e > now} | {token: now + SESSION_HOURS * 3600}
+        return token
+
+    def signed_in(self, token: str) -> bool:
+        return any(hmac.compare_digest(token, known) and expires > time.time() for known, expires in list(self._sessions.items()))
+
+    def state(self, since: int) -> dict:
+        gate = self.gate
+        gate.expire()
+        pending = []
+        for row in gate.pending():
+            rule = RULES[row["action"]]
+            can_grant = rule.level is Level.GRANT and row["action"] not in self.config.always_ask and not row["why"]
+            pending.append({k: row[k] for k in ("id", "action", "preview", "reason", "why", "expires")}
+                           | {"grant_minutes": rule.max_grant_minutes if can_grant else 0, "grant_group": rule.group or ""})
+        return {
+            "messages": gate.store.query("SELECT * FROM (SELECT * FROM outbox WHERE id>? ORDER BY id DESC LIMIT 200) ORDER BY id", since),
+            "pending": pending, "grants": gate.grants(), "paused": gate.paused, "problems": self.problems,
+            "mode": self.config.mode, "demo": self.config.demo,
+            "audit": gate.store.query("SELECT seq,ts,event,data FROM audit ORDER BY seq DESC LIMIT 60"),
+        }
+
+    def post(self, path: str, body: dict) -> dict:
+        gate = self.gate
+        if path == "/api/chat":
+            text = str(body["text"]).strip()[:20_000]
+            if text:
+                gate.store.say(text, "you")
+                gate.store.put_event("owner_message", text=text)
+            return {"message": ""}
+        if path == "/api/decide":
+            return {"message": gate.decide(str(body["id"]), body["approve"] is True, "dashboard", str(body.get("pin", "")), int(body.get("grant_minutes", 0)))}
+        if path == "/api/revoke":
+            gate.revoke(int(body["id"]))
+            return {"message": "Permission removed."}
+        if path == "/api/stop":
+            gate.stop("dashboard")
+            return {"message": "Stopped."}
+        if path == "/api/resume":
+            gate.resume(str(body.get("pin", "")))
+            return {"message": "Running again."}
+        raise KeyError(path)
+
+
+class _Handler(BaseHTTPRequestHandler):
+    panel: Dashboard
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def _reply(self, status: int, body: dict | bytes, cookie: str = "") -> None:
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8" if isinstance(body, bytes) else "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+        if cookie:
+            self.send_header("Set-Cookie", f"jarvis={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_HOURS * 3600}")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _allowed(self) -> bool:
+        """Blocks other websites and DNS tricks from talking to the panel through the browser."""
+        host, origin = self.headers.get("Host", ""), self.headers.get("Origin")
+        if host not in self.panel.hosts or (origin and urlsplit(origin).netloc != host):
+            self._reply(403, {"error": "not allowed from here"})
+            return False
+        return True
+
+    def _token(self) -> str:
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "jarvis":
+                return value
+        return ""
+
+    def do_GET(self) -> None:
+        if not self._allowed():
+            return
+        url = urlsplit(self.path)
+        if url.path == "/":
+            return self._reply(200, PAGE.read_bytes())
+        if url.path != "/api/state":
+            return self._reply(404, {"error": "not found"})
+        if not self.panel.signed_in(self._token()):
+            return self._reply(401, {"error": "sign in"})
+        since = parse_qs(url.query).get("since", ["0"])[0]
+        self._reply(200, self.panel.state(int(since) if since.isdigit() else 0))
+
+    def do_POST(self) -> None:
+        self.close_connection = True
+        if not self._allowed():
+            return
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self._reply(415, {"error": "JSON only"})
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length)) if 0 < length < 200_000 else {}
+            if not isinstance(body, dict):
+                raise ValueError("expected an object")
+            if self.path == "/api/login":
+                return self._reply(200, {"message": "ok"}, self.panel.login(str(body.get("pin", ""))))
+            if not self.panel.signed_in(self._token()):
+                return self._reply(401, {"error": "sign in"})
+            self._reply(200, self.panel.post(self.path, body))
+        except Refused as err:
+            self._reply(409, {"error": str(err)})
+        except (KeyError, ValueError, TypeError) as err:
+            self._reply(400, {"error": f"bad request: {err}"})
