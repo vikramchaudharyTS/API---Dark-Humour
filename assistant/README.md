@@ -50,7 +50,7 @@ Good to know:
 - **Games:** the language model stays in the graphics card's memory for 15 minutes after the last answer. Voice and hearing use the processor.
 - Until it hears "Hey Jarvis", sound stays in memory for about a second and is then gone. Nothing is recorded. What it hears never leaves the PC; only what it looks up goes to the search engines.
 - **Languages:** it speaks English. It understands 25 European languages; for others, such as Hindi, set `language = "hi"` under `[voice]`.
-- **Internet search** asks public search engines without an account. They sometimes refuse for a while; a free [Brave Search key](https://brave.com/search/api/) in `gate.toml` makes it more reliable.
+- **Internet search** asks several public search engines at once, without an account. If they all refuse for a while, Wikipedia and the news are left; a [Brave Search key](https://brave.com/search/api/) in `gate.toml` makes it more reliable.
 - For video work, also run `winget install Gyan.FFmpeg`.
 
 | Settings | File |
