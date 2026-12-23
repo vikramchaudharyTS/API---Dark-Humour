@@ -5,6 +5,7 @@ answers are collected), because the test machine has neither. Installs Ollama an
 downloads the models the same way the app does.
 """
 
+import os
 import queue
 import re
 import subprocess
@@ -116,7 +117,9 @@ began = time.time()
 jarvis.start()
 check("Ollama and the model are ready", jarvis.model.ready.wait(900))
 check("speech recognition is ready", until(lambda: "Listening" in jarvis.panel.status.get("voice", ""), 600))
-print(f"  took {time.time() - began:.0f} s")
+print(f"  took {time.time() - began:.0f} s", flush=True)
+if failures:  # nothing to talk to
+    os._exit(1)
 service = Service(brain)
 print("  tool list and instructions:", sum(len(str(t)) for t in service.local._tools) + len(service.local._system), "characters")
 threading.Thread(target=service.forever, daemon=True).start()
@@ -179,5 +182,4 @@ try:
 finally:
     print("FAILED:" if failures else "ALL GOOD", ", ".join(failures))
     sys.stdout.flush()
-    import os
     os._exit(len(failures))

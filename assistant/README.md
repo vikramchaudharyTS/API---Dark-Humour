@@ -108,7 +108,7 @@ save it as `client_secret.json` next to `gate.toml`, set `enabled = true`, run `
 - There is a daily upload limit per project; see *Quotas* in Google Cloud. If a batch hits it, Jarvis tells you which videos didn't go up.
 - While the consent screen is in "Testing", Google ends the login after 7 days.
 
-**Screen.** `[screen] enabled = true`, then allow Python under System Settings > Privacy & Security > Accessibility and Screen Recording. Throw the mouse into a corner to abort.
+**Screen.** `[screen] enabled = true`. On a Mac, also allow Python under System Settings > Privacy & Security > Accessibility and Screen Recording. Throw the mouse into a corner to abort.
 
 **Android.** `brew install android-platform-tools` (Windows: `winget install Google.PlatformTools`), turn on USB debugging, `[phone] enabled = true`.
 
@@ -132,7 +132,7 @@ see its approval bot, or read your keys. One-tap approval turns itself off when 
 
 It doesn't:
 - **A yes is a yes.** An approved command, script or screen session can do whatever you can do. Read before approving, and don't approve what you don't understand.
-- **On Windows, an approved command can also read the gate's settings.** On a Mac a sandbox prevents that; Windows has no simple equivalent.
+- **On Windows, an approved command can also reach the gate's own data**: your settings, logins and the stored permissions. It still can't change the code. On a Mac a sandbox blocks this. So never approve a command that mentions `JarvisGate`.
 - **Screen control is the riskiest switch.** During it, Jarvis can press anything on screen, including in apps where you're logged in. Keep it short.
 - **Don't save the PIN in a browser.** Autofill would fill it in for Jarvis too.
 - **Messages can try to trick it.** Treat a strange request as a warning sign, even if Jarvis explains it nicely.

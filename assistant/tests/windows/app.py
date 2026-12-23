@@ -1,5 +1,6 @@
 """Starts the real app the way the Start menu does (in test mode), and takes a picture of the screen."""
 
+import ctypes
 import json
 import os
 import subprocess
@@ -39,7 +40,14 @@ second.wait(30)
 print("a second start ends by itself:", second.returncode, "| first still running:", app.poll() is None)
 time.sleep(15)
 ImageGrab.grab().save("screen.png")
+titles, text = [], ctypes.create_unicode_buffer(300)
+each = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+user = ctypes.windll.user32
+user.EnumWindows(each(lambda window, _: user.GetWindowTextW(ctypes.c_void_p(window), text, 300) and user.IsWindowVisible(ctypes.c_void_p(window)) and titles.append(text.value) or True), None)
+print("open windows:", titles)
+tray = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-ItemProperty 'HKCU:\\Control Panel\\NotifyIconSettings\\*' -ErrorAction SilentlyContinue).InitialTooltip"], capture_output=True, text=True).stdout.split("\n")
+print("icons near the clock:", [t.strip() for t in tray if t.strip()])
 print(log.read_text(encoding="utf-8")[-3000:] if log.exists() else "no log")
 running = app.poll() is None
 app.kill()
-sys.exit(not (good and running and second.returncode == 0))
+sys.exit(not (good and running and second.returncode == 0 and any("Jarvis" in t for t in titles)))
