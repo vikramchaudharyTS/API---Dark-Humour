@@ -95,13 +95,24 @@ def to_front(handle: int) -> None:
     user.keybd_event(0x12, 0, 2, 0)
 
 
+def free_space() -> tuple[int, int]:
+    """Width and height of the screen without the taskbar, in the units that windows are measured in."""
+    area = (ctypes.c_long * 4)()
+    ctypes.windll.user32.SetProcessDPIAware()
+    ctypes.windll.user32.SystemParametersInfoW(0x30, 0, area, 0)
+    scale = ctypes.windll.user32.GetDpiForSystem() / 96
+    return int((area[2] - area[0]) / scale), int((area[3] - area[1]) / scale)
+
+
 def default_devices() -> tuple[str, str]:
     """Which speakers and microphone Windows uses right now, to follow when you plug in a headset."""
-    sys.coinit_flags = 0  # comtypes reads this when it is loaded; the sound code needs the same mode
-    import comtypes
-    from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
+    found = ["", ""]
 
-    if not hasattr(default_devices, "find"):
+    def look():  # in a thread of its own, because the sound library may have set this one up differently
+        sys.coinit_flags = 0  # comtypes reads this while it loads
+        import comtypes
+        from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
+
         class Device(IUnknown):
             _iid_ = GUID("{D666063F-1587-4E43-81F1-B948E807363F}")
             _methods_ = [COMMETHOD([], HRESULT, "Activate"), COMMETHOD([], HRESULT, "OpenPropertyStore"),
@@ -111,11 +122,20 @@ def default_devices() -> tuple[str, str]:
             _iid_ = GUID("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
             _methods_ = [COMMETHOD([], HRESULT, "EnumAudioEndpoints"),
                          COMMETHOD([], HRESULT, "GetDefaultAudioEndpoint", (["in"], ctypes.c_int, "flow"), (["in"], ctypes.c_int, "role"), (["out"], ctypes.POINTER(ctypes.POINTER(Device)), "device"))]
-        default_devices.find = lambda: comtypes.CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), Devices)
 
-    def name(flow: int) -> str:
+        comtypes.CoInitializeEx(0)
         try:
-            return default_devices.find().GetDefaultAudioEndpoint(flow, 0).GetId()
-        except (OSError, comtypes.COMError):  # none at all
-            return ""
-    return name(0), name(1)
+            devices = comtypes.CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), Devices)
+            for flow in (0, 1):
+                try:
+                    found[flow] = devices.GetDefaultAudioEndpoint(flow, 0).GetId()
+                except (OSError, comtypes.COMError):  # none at all
+                    pass
+            del devices
+        finally:
+            comtypes.CoUninitialize()
+    if os.name == "nt":
+        thread = threading.Thread(target=look, name="devices")
+        thread.start()
+        thread.join(5)
+    return found[0], found[1]

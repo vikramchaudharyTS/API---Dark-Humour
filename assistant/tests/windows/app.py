@@ -42,6 +42,12 @@ def windows():
     return titles
 
 
+def show(log):
+    """Its log, without repeating lines."""
+    lines = dict.fromkeys(line for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
+    print("\n".join("    " + line[:200] for line in list(lines)[-60:]), flush=True)
+
+
 def start(pin="", greeted=False):
     work = Path(tempfile.mkdtemp())
     (work / "JarvisGate").mkdir()
@@ -92,7 +98,7 @@ check("and Jarvis keeps running", app.poll() is None)
 second = subprocess.Popen(command, cwd=code, env=env)  # the Start menu again
 second.wait(60)
 check("starting it again shows the window", until(lambda: "Jarvis" in windows(), 15) and second.returncode == 0)
-print(log.read_text(encoding="utf-8", errors="replace")[-3000:])
+show(log)
 app.kill()
 app.wait()
 time.sleep(2)
@@ -106,9 +112,10 @@ time.sleep(8)
 picture("getting-ready")
 folder = log.parent
 check("voice and hearing arrive", until(lambda: (folder / "speech/parakeet-v3/config.json").exists() and (folder / "voice/voice.log").exists(), 240))
+print("    files:", [(str(p.relative_to(folder)), p.stat().st_size) for part in ("speech", "voice") for p in (folder / part).rglob("*") if p.is_file()][:20])
 time.sleep(12)
 picture("ready")
-print(log.read_text(encoding="utf-8", errors="replace")[-3000:])
+show(log)
 check("still running", app.poll() is None)
 app.kill()
 print("FAILED:" if failures else "ALL GOOD", "; ".join(failures))

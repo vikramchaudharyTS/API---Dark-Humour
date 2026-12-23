@@ -42,7 +42,7 @@ python3 -m pip wheel -q --no-deps --require-hashes -r bundled.lock -w "$WORK/fil
 cp requirements.lock "$WORK/files/"
 grep -oE "^[A-Za-z0-9._-]+==[^ ]+" bundled.lock > "$WORK/files/bundled.txt"
 mkdir "$WORK/files/app"
-(cd ../.. && cp -r jarvis_common jarvis_gate jarvis_brain jarvis_voice jarvis_windows config README.md "$WORK/files/app/")
+(cd ../.. && cp -r jarvis_common jarvis_gate jarvis_brain jarvis_voice jarvis_windows config licences README.md "$WORK/files/app/")
 (cd ../.. && python3 -m jarvis_voice.pocket "$WORK/files/app/bin")  # Jarvis's voice
 find "$WORK/files" -name __pycache__ -prune -exec rm -rf {} +
 # -I keeps Python from looking anywhere but its own folder, so tell it here where the app is
@@ -50,6 +50,6 @@ echo '..\..\..\app' > "$WORK/files/python/Lib/site-packages/jarvis.pth"
 (cd ../.. && python3 -c "
 import sys
 from jarvis_windows.picture import picture
-picture('#e4002b', 256).save(sys.argv[1], sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])" "$WORK/files/jarvis.ico")
+picture('#ff8a3c', 256).save(sys.argv[1], sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)])" "$WORK/files/jarvis.ico")
 makensis -V2 -DFILES="$WORK/files" -DOUT="$OUT/JarvisSetup.exe" installer.nsi
 sha256sum "$OUT/JarvisSetup.exe"; du -h "$OUT/JarvisSetup.exe" | cut -f1

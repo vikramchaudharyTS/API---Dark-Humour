@@ -21,32 +21,36 @@ The brain can only send requests to the gate. There is no "approve" command on t
 | Computer | | Apps, links, Shortcuts, AppleScript, commands, mouse and keyboard |
 | Android | | See the screen, tap, type, open apps |
 | iPhone | | Only through Apple Shortcuts you've made |
-| Web | Search, open found pages | Open any other address |
+| Web | Search, weather, open found pages | Open any other address |
 
 It also takes messages by voice, by dashboard and through your own Telegram bot, remembers facts, watches Telegram and runs daily tasks.
 The complete rule list is `jarvis_gate/policy.py`. Anything not on it is refused.
 
-## Windows: install it and say "Hey Jarvis"
+## Windows: install it and talk
 
-1. Run `JarvisSetup.exe`. To get it, open the newest green *Jarvis* run under this repository's **Actions** tab and download *JarvisSetup* under Artifacts, or build it with `deploy/windows/build.sh`.
-   Windows warns about an unknown publisher, because the file isn't signed. Choose *More info*, then *Run anyway*.
+1. [Download JarvisSetup.exe](https://github.com/vikramchaudharyTS/API---Dark-Humour/raw/claude/focused-allen-7lr3gv/download/JarvisSetup.exe) and run it. Windows warns about an unknown publisher, because the file isn't signed. Choose *More info*, then *Run anyway*. Installing over an older version keeps your PIN and settings.
 2. Choose a PIN in the window that opens.
-3. Wait for the downloads. The window shows the progress: speech recognition (about 500 MB), Ollama, and a language model that fits your graphics card.
-4. Say **"Hey Jarvis"**, wait for the two notes or just keep talking: *"Hey Jarvis, what's in my Videos folder?"*
+3. Wait for the downloads. The window shows how far they are: the voice (0.2 GB), the hearing (0.7 GB), Ollama (2.1 GB) and a language model that fits your graphics card (3 to 17 GB). Jarvis says hello when it is ready.
+4. Talk.
 
-It starts with Windows and sits near the clock (maybe behind the ^ arrow). Click the icon to open it; right-click for *Talk now*, microphone off, and *Stop everything*.
+You say **"Hey Jarvis"** only to start. After that you just talk, like on the phone. It waits when you pause to think, and stops when you talk over it. After 30 quiet seconds (two minutes with the window open) it goes back to waiting for its name. Tapping the microphone in the window also starts a conversation.
 
 | Say | What happens |
 |---|---|
-| "Hey Jarvis" + anything | It does it, or asks for your PIN on screen if it's important |
-| "Hey Jarvis, never mind" | It stops talking or forgets the question |
-| "Hey Jarvis, stop everything" | Everything is refused until you type your PIN |
+| anything | It answers or does it, and asks for your PIN on screen if it's important |
+| "Stop", "never mind" | It stops talking |
+| "That's all", "goodbye" | It goes back to sleep |
+| "Stop everything" | Everything is refused until you type your PIN |
+
+The cross only hides the window. The icon near the clock (maybe behind the ^ arrow) opens it again; right-click it to quit. Under the two lines at the top right you find the conversation, everything Jarvis did, and the settings: eleven voices to try, "Hey Jarvis" on or off, speaking on or off.
 
 Good to know:
 - **A sleeping laptop can't hear you.** While plugged in, Jarvis stops it from falling asleep by itself, but closing the lid still does. Change that under *Control Panel > Power Options > Choose what closing the lid does*.
 - **Anyone in the room can talk to it**, also while the PC is locked. They can't approve anything, but they could have it read something out. Set `when_locked = false` to prevent that.
-- **Games:** the language model uses the graphics card's memory while it answers and for five minutes after. Listening itself uses only a little of the processor.
-- Until it hears "Hey Jarvis", sound stays in memory for about a second and is then gone. Nothing is recorded or sent anywhere.
+- **Games:** the language model stays in the graphics card's memory for 15 minutes after the last answer. Voice and hearing use the processor.
+- Until it hears "Hey Jarvis", sound stays in memory for about a second and is then gone. Nothing is recorded. What it hears never leaves the PC; only what it looks up goes to the search engines.
+- **Languages:** it speaks English. It understands 25 European languages; for others, such as Hindi, set `language = "hi"` under `[voice]`.
+- **Internet search** asks public search engines without an account. They sometimes refuse for a while; a free [Brave Search key](https://brave.com/search/api/) in `gate.toml` makes it more reliable.
 - For video work, also run `winget install Gyan.FFmpeg`.
 
 | Settings | File |
@@ -141,7 +145,14 @@ It doesn't:
 
 ## Licences
 
-The "Hey Jarvis" model comes from [openWakeWord](https://github.com/dscripka/openWakeWord) under CC BY-NC-SA 4.0: fine for yourself, not for a product you sell.
+| Part | From | Licence |
+|---|---|---|
+| "Hey Jarvis" | [openWakeWord](https://github.com/dscripka/openWakeWord) | CC BY-NC-SA 4.0: fine for yourself, not for a product you sell |
+| Voice | [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai | Program MIT, model and voices CC BY 4.0 |
+| Hearing | [Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, converted by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | CC BY 4.0 |
+| Noticing that you're finished | [Smart Turn](https://github.com/pipecat-ai/smart-turn) by Daily, code from [Pipecat](https://github.com/pipecat-ai/pipecat) | BSD 2-Clause (`licences/`) |
+| Echo canceller | WebRTC, through [LiveKit](https://github.com/livekit/python-sdks) | BSD 3-Clause and Apache 2.0 |
+| Weather | [Open-Meteo](https://open-meteo.com) | CC BY 4.0, free for non-commercial use |
 
 ## Tests
 
@@ -149,4 +160,4 @@ The "Hey Jarvis" model comes from [openWakeWord](https://github.com/dscripka/ope
 pip install pytest && python -m pytest tests
 ```
 
-On every push, GitHub also builds the installer, installs it on a real Windows machine, attacks the lock from the AI's account, and has a spoken conversation with it (`tests/windows/`).
+On every push, GitHub also builds the installer, installs it on a real Windows machine, attacks the lock from the AI's account, and talks with it through a virtual sound card (`tests/windows/`).
