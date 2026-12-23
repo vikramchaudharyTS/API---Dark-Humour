@@ -164,20 +164,38 @@ def test_search_needs_no_account_and_reads_the_first_pages(gate, config, monkeyp
 
     class Engines:
         def __init__(self, timeout): pass
-        def text(self, query, max_results): return [{"title": "Final", "href": f"https://{n}.example/", "body": "who won"} for n in "abcd"]
+        def text(self, query, max_results, backend):
+            if backend != "yahoo":
+                raise RuntimeError("No results found.")
+            return [{"title": "Final", "href": f"https://{n}.example/", "body": "who won"} for n in "abcd"]
         def news(self, query, max_results): return [{"title": "New", "url": "https://n.example/", "body": "b", "date": "2026-12-23"}]
     monkeypatch.setattr(ddgs, "DDGS", Engines)
     web = Web(config, gate.store)
 
     def get(url, headers=None, redirects=5, timeout=20):
+        if "format=rss" in url or "/rss/" in url:  # one feed is down, the other one answers with something odd first
+            if "google" in url:
+                raise OSError("down")
+            link = "http://www.bing.com/news/apiclick.aspx?ref=x&amp;url=https%3a%2f%2fa.example" if "news" in url else "https://www.a.example"
+            return f"<rss><channel><item><title>Shop</title><link>https://odd.example/</link></item><item><title>Final &amp;amp; more</title><link>{link}</link></item></channel></rss>", "text/xml"
         if "b.example" in url:
             raise OSError("down")
         return "<nav>Menu menu menu menu menu menu menu final menu</nav><p>The final was won by the home team, three goals to one.</p><p>Cookies are used on this page to improve your experience.</p>", "text/html"
     web._get = get
     found = web.search("who won the final")["results"]
+    assert [item["url"].split("//")[1].strip("w./") for item in found] == ["a.example", "b.example", "c.example", "d.example", "odd.example"]  # best first, no doubles
     assert found[0]["from_the_page"] == "The final was won by the home team, three goals to one." and "from_the_page" not in found[1]
     assert gate.store.query("SELECT url FROM urls WHERE url='https://d.example/'")  # may be opened without asking
-    assert web.search("x", news=True)["results"][0]["when"] == "2026-12-23"
+    news = {item["url"]: item for item in web.search("final", news=True)["results"]}
+    assert news["https://n.example/"]["when"] == "2026-12-23" and "https://a.example" in news
+
+
+def test_a_search_that_fails_everywhere_says_so(gate, config, monkeypatch):
+    web = Web(config, gate.store)
+    monkeypatch.setattr(web_module.time, "sleep", lambda seconds: None)
+    web._feed = web._engines = lambda *anything: 1 / 0
+    with pytest.raises(RuntimeError, match="didn't answer"):
+        web.search("x")
 
 
 def test_weather_picks_the_right_place(gate, config):

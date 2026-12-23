@@ -1,7 +1,8 @@
 """Web search, weather and page reading. Can't reach the owner's own network, only the public internet.
 
-Search works without an account: ddgs asks public search engines the way a browser would.
-With a Brave Search key in gate.toml, the official Brave API is used first.
+Search works without an account: it asks several public search engines and feeds at once and
+combines what comes back, because each of them refuses now and then. With a Brave Search key in
+gate.toml, the official Brave API is used first.
 """
 
 from __future__ import annotations
@@ -13,9 +14,10 @@ import re
 import socket
 import ssl
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+import xml.etree.ElementTree as ElementTree
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from html.parser import HTMLParser
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, quote_plus, urlencode, urljoin, urlsplit
 
 MAX_BYTES = 3_000_000
 MAX_CHARS = 60_000
@@ -101,12 +103,15 @@ class Web:
 
     def search(self, query: str, news: bool = False) -> dict:
         problems, found = [], []
-        for ask in ([self._brave] if self._cfg.brave_api_key else []) + [self._engines]:
+        if self._cfg.brave_api_key:
             try:
-                if found := ask(query, news):
-                    break
-            except Exception as err:  # one search engine being down must not stop the other
-                problems.append(f"{type(err).__name__}: {err}"[:200])
+                found = self._brave(query, news)
+            except Exception as err:
+                problems.append(f"Brave: {type(err).__name__}: {err}"[:200])
+        for pause in (0, 1.5):
+            if not found:
+                time.sleep(pause)
+                found = self._everywhere(query, news, problems)
         if not found:
             raise RuntimeError("the search engines didn't answer. " + "; ".join(problems) if problems else "nothing was found")
         for item in found:  # these may now be opened without asking
@@ -120,13 +125,51 @@ class Web:
         data = json.loads(self._get(address, {"X-Subscription-Token": self._cfg.brave_api_key}, 0)[0])
         return [_result(r["title"], r["url"], r.get("description", ""), r.get("age", "")) for r in (data if news else data.get("web", {})).get("results", [])]
 
-    def _engines(self, query: str, news: bool) -> list[dict]:
+    def _everywhere(self, query: str, news: bool, problems: list[str]) -> list[dict]:
+        """Ask all free sources at the same time. Two that answer are enough."""
+        q = quote_plus(query)
+        sources = {
+            "Bing News": lambda: self._feed(f"https://www.bing.com/news/search?format=rss&q={q}"),
+            "Google News": lambda: self._feed(f"https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q={q}+when:30d"),
+            "others": lambda: self._engines(query, True),
+        } if news else {
+            "Bing": lambda: self._feed(f"https://www.bing.com/search?format=rss&q={q}"),
+            "Yahoo": lambda: self._engines(query, False, "yahoo"),
+            "others": lambda: self._engines(query, False, "brave,duckduckgo,startpage,mojeek"),
+        }
+        pool, answers = ThreadPoolExecutor(len(sources)), []
+        asked = {pool.submit(ask): name for name, ask in sources.items()}
+        try:
+            for done in as_completed(asked, timeout=9):
+                try:
+                    answers += [found] if (found := done.result()) else []
+                except Exception as err:
+                    problems.append(f"{asked[done]}: {type(err).__name__}: {err}"[:200])
+                if len(answers) == 2:
+                    break
+        except TimeoutError:
+            problems.append("some took too long")
+        pool.shutdown(wait=False, cancel_futures=True)
+        return combine(query, answers)
+
+    def _feed(self, address: str) -> list[dict]:
+        text = self._get(address, None, 3, 8)[0]
+        if "<!ENTITY" in text:
+            raise ValueError("strange feed")
+        found = []
+        for item in ElementTree.fromstring(text.encode()).iter("item"):
+            link = item.findtext("link") or ""
+            link = parse_qs(urlsplit(link).query).get("url", [link])[0] if "bing.com/news/apiclick" in link else link
+            found.append(_result(item.findtext("title") or "", link, item.findtext("description") or "", item.findtext("pubDate") or ""))
+        return [item for item in found[:15] if item["url"].startswith("http")]
+
+    def _engines(self, query: str, news: bool, which: str = "auto") -> list[dict]:
         from ddgs import DDGS
 
         engine = DDGS(timeout=8)
         if news:
             return [_result(r["title"], r["url"], r.get("body", ""), r.get("date", "")) for r in engine.news(query, max_results=8)]
-        return [_result(r["title"], r["href"], r.get("body", "")) for r in engine.text(query, max_results=8)]
+        return [_result(r["title"], r["href"], r.get("body", "")) for r in engine.text(query, max_results=8, backend=which)]
 
     def _read_along(self, query: str, items: list[dict]) -> None:
         """Add the most fitting lines of the first pages, so one search is usually enough to answer."""
@@ -166,6 +209,24 @@ SKY = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fo
 
 def _result(title: str, url: str, summary: str, when: str = "") -> dict:
     return {"title": html_to_text(title), "url": url, "summary": html_to_text(summary)[:400], **({"when": when} if when else {})}
+
+
+SMALL_WORDS = set("the and for who what when where why how which was were are is did does has have with from that this about into can you your".split())
+
+
+def combine(query: str, answers: list[list[dict]], limit: int = 8) -> list[dict]:
+    """One list, without doubles. What fits the question and what several sources name comes first."""
+    wanted = {w for w in re.findall(r"\w{2,}", query.casefold()) if w not in SMALL_WORDS}
+    scores, items = {}, {}
+    for found in answers:
+        for place, item in enumerate(found):
+            key = re.sub(r"^https?://(www\.)?|[/#]*$", "", item["url"]).casefold()
+            known = items.setdefault(key, item)
+            if len(item["summary"]) > len(known["summary"]):
+                known["summary"] = item["summary"]
+            fits = len(wanted & set(re.findall(r"\w{2,}", f"{item['title']} {item['summary']}".casefold()))) / (len(wanted) or 1)
+            scores[key] = scores.get(key, 0) + 2 * fits + 1 / (place + 2)
+    return [items[key] for key in sorted(scores, key=scores.get, reverse=True)[:limit]]
 
 
 def best_lines(query: str, text: str, limit: int = 700) -> str:
