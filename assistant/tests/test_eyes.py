@@ -129,13 +129,39 @@ def test_no_camera_says_what_to_check():
         eyes.CameraView(devices=(97,)).open()
 
 
+def test_locking_the_pc_doesnt_end_the_view(gate, ask, settle, views, monkeypatch):
+    from jarvis_gate import eyes as module
+
+    class Second(float):
+        """A second that passes in no time."""
+        def __rmul__(self, times):
+            return times * 1.0
+
+    class Locked(views["primary"].__class__):
+        every, times = Second(0.01), 0
+
+        def grab(self):
+            Locked.times += 1
+            if 3 < Locked.times < 300:
+                raise OSError("the PC is locked")
+            return super().grab()
+    monkeypatch.setattr(module, "_locked", lambda: 3 < Locked.times < 300)
+    gate.eyes._views["primary"] = lambda *a: Locked()
+    watch(gate, ask, settle, which="primary")
+    end = time.time() + 60
+    while Locked.times < 310 and time.time() < end:
+        time.sleep(0.05)
+    assert Locked.times >= 310 and gate.eyes.source == "primary"
+
+
 def test_updating_switches_the_eyes_and_hands_on(tmp_path):
     from jarvis_gate import config as settings
     from jarvis_windows.__main__ import upgraded
 
     old = '[screen]                          # mouse, keyboard and screenshots on this computer\nenabled = false\n'
     new = upgraded(old)
-    assert "~/Downloads" in upgraded('readable_folders = ["~/Videos"]   # Jarvis can read here, never write\n')
+    for folders in ('["~/Videos"]', '["~/Videos", "~/Downloads"]'):
+        assert '"~/Downloads", "~/Desktop", "~/Pictures"]' in upgraded(f'readable_folders = {folders}   # Jarvis can read here, never write\n')
     (tmp_path / "gate.toml").write_text(new, encoding="utf-8")
     loaded = settings.load(tmp_path)
     assert loaded.screen_enabled and loaded.camera_enabled and upgraded(new) == new

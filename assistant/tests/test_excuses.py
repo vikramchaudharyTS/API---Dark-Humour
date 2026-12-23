@@ -69,3 +69,24 @@ def test_saying_it_searched(sentence, yes):
 
 def test_being_told_to_look_it_up():
     assert look_up("What about the weather on Mars, look it up.") and look_up("Can you google that?") and not look_up("Look at my screen.")
+
+
+@pytest.mark.parametrize("question", [
+    "how are you", "what's the current time", "What's the current date?", "tell me a joke", "tell me about yourself", "tell me a story", "Tell me a story about a dragon", "I have good news", "play the latest episode of Friends",
+    "how much is 12 times 12", "what happened", "don't look it up", "what do you think about my chart", "What's currently using the most memory?", "which apps are open right now", "what's the current volume", "how much is left on the C drive", "who are you",
+])
+def test_ordinary_talk_isnt_looked_up(question):
+    assert not look_up(question)
+
+
+@pytest.mark.parametrize("question", ["Who won the World Cup?", "how old is Elon Musk", "what's the price of bitcoin", "who is the current prime minister of India", "did India win yesterday", "Tell me the story of how the pyramids were built", "tell me about Red Bull", "what's the volume of Bitcoin today, look it up"])
+def test_facts_are_looked_up(question):
+    assert look_up(question)
+
+
+@pytest.mark.parametrize("sentence", [
+    "You need to take a break.", "I can't wait to watch it with you.", "I don't see why not.", "Only you can decide that.", "I can't pick a favourite.", "Netflix needs your password, what is it?", "I don't see any support below that level.",
+    "I'm running a bit hot today.", "You have to see this one.",
+])
+def test_normal_answers_are_left_alone(sentence):
+    assert not excuse(sentence) and not promise(sentence)

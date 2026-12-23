@@ -77,6 +77,8 @@ def build(config: Config, store: Store | None = None, desk=None) -> Gate:
             expose("pc", hands)
             for name in ("open_app", "open_url", "open_url_in", "move_window"):  # pc.open and pc.window do these, and look at the result
                 handlers.pop(f"computer.{name}", None)
+            for name in [n for n in handlers if n.startswith("screen.")]:  # the same permission, but nothing would check what they press
+                handlers.pop(name)
     if config.phone_enabled:
         expose("phone", Phone(config.phone_serial))
     eyes = Eyes()
@@ -105,6 +107,7 @@ def build(config: Config, store: Store | None = None, desk=None) -> Gate:
     previews["shell.run"] = lambda command, timeout=60: f"Run this command on your computer, as you:\n\n{command}"
     previews["mac.applescript"] = lambda script: f"Run this AppleScript on your Mac:\n\n{script}"
     previews["files.move"] = lambda moves: f"Move {len(moves)} {'file or folder' if len(moves) == 1 else 'files and folders'}:\n\n" + "\n".join(f"{m['from']}  →  {m['to']}" for m in moves)
+    previews["files.trash"] = lambda paths: f"Move {len(paths)} {'file or folder' if len(paths) == 1 else 'files and folders'} to Jarvis's trash folder:\n\n" + "\n".join(paths)
     previews["files.write"] = lambda path, text: f"Write {len(text):,} characters to {path}:\n\n{text}"
 
     see = "Watch your {} live, until you say stop.\n\nHe sees it with everything you say, and keeps an eye on it in between. The pictures go to the AI model Jarvis uses and aren't saved."
@@ -124,7 +127,7 @@ def build(config: Config, store: Store | None = None, desk=None) -> Gate:
 
     gate = Gate(config, store, handlers, previews)
     if hands:
-        gate.prepare = {"pc.click": hands.prepare_click, "pc.type": hands.prepare_type, "pc.key": hands.prepare_key, "pc.drag": hands.prepare_drag, "pc.file": hands.prepare_file}
+        gate.prepare = {"pc.open": hands.prepare_open, "pc.click": hands.prepare_click, "pc.type": hands.prepare_type, "pc.key": hands.prepare_key, "pc.drag": hands.prepare_drag, "pc.file": hands.prepare_file}
     gate.eyes = eyes
     eyes.allowed = lambda source: gate.allowed("eyes.camera" if source == "camera" else "eyes.screen")
     eyes.on_change = lambda source: (store.audit("eyes", watching=NAMES.get(source, "nothing")), gate.tell_brain("eyes"))

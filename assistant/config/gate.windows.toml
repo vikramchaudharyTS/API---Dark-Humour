@@ -5,7 +5,7 @@
 [gate]
 mode = "locked"                   # the gate refuses to start if the lock would not hold
 workspace = "~/JarvisWorkspace"   # Jarvis can read and write here freely
-readable_folders = ["~/Videos", "~/Downloads"]   # Jarvis can read here, never write
+readable_folders = ["~/Videos", "~/Downloads", "~/Desktop", "~/Pictures"]   # Jarvis can read here, never write
 always_ask = []                   # e.g. ["files.read", "telegram.send"]
 approval_minutes = 60             # how long a request waits for you
 dashboard_port = 8765

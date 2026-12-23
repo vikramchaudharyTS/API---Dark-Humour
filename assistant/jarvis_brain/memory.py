@@ -47,7 +47,7 @@ class Memory:
         if words:
             rows = self._all(f"{columns} WHERE facts MATCH ?{hidden} ORDER BY rank LIMIT {int(limit)}", " OR ".join(f'"{w}"' for w in words))
         else:
-            rows = self._all(f"{columns} WHERE 1{hidden} ORDER BY rowid DESC LIMIT 50")
+            rows = self._all(f"{columns} WHERE 1{hidden} ORDER BY rowid DESC LIMIT {int(limit)}")
         return [{"id": r[0], "fact": r[1], "saved": r[2]} for r in rows]
 
     def forget(self, id: int, include_private: bool) -> str:

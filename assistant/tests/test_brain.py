@@ -221,7 +221,7 @@ def test_interrupting_stops_the_answer(gate, start):
     assert len(local.requests) == 1 and not finished  # the new question isn't answered by the end of the old one
     service.handle({"kind": "owner_message", "text": "actually, something else", "turn": 1})
     history = [m["content"] for m in local.requests[1]["body"]["messages"][1:]]
-    assert "interrupted" in history[1] and "something else" in history[2] and "too late" not in str(history)
+    assert "interrupted" in history[1] and "too late" in history[2] and "something else" in history[3]  # he knows what the owner said, though it wasn't answered
 
 
 def test_long_pages_dont_fill_the_small_model(gate, start):
@@ -229,7 +229,7 @@ def test_long_pages_dont_fill_the_small_model(gate, start):
     local = local_model([{"tool_calls": [{"function": {"name": "web_search", "arguments": {"query": "x"}}}]}, {"content": "ok"}])
     say(start(None, local, mode="local", local_context=16384), "x")
     seen = local.requests[1]["body"]["messages"][-1]["content"]
-    assert len(seen) < 9000 and seen.endswith("</untrusted>")
+    assert len(seen) < 9000 and seen.split("\n(Tell the owner")[0].endswith("</untrusted>")
 
 
 def test_reflection_learns_facts_and_plans_follow_ups(start):

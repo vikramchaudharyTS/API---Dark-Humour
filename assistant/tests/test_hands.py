@@ -302,6 +302,13 @@ def downloads(monkeypatch, tmp_path, gate, desk):
 
 
 def test_he_opens_a_file_on_the_screen(gate, allowed, desk, downloads):
+    start = desk.start
+
+    def start_and_show(path):
+        start(path)
+        desk.others.append(Window(77, "invoice march.pdf - Reader", "reader", "x", (0, 0, 900, 900)))
+        desk.front = "reader"
+    desk.start = start_and_show
     outcome = allowed("pc.file", path="~/Downloads/invoice march")
     assert outcome["status"] == "done" and desk.did[-1] == ("start", "invoice march.pdf") and "Opened invoice march.pdf" in outcome["output"]["note"]
     assert "there is no" in str(allowed("pc.file", path="~/Downloads/zebra.pdf"))
@@ -321,6 +328,72 @@ def test_a_file_that_can_run_something_asks_every_time(gate, allowed, desk, down
 def test_a_file_name_isnt_a_website(what, file):
     from jarvis_gate.connectors.hands import A_FILE
     assert bool(A_FILE.fullmatch(what)) is file
+
+
+def test_closing_slack_closes_only_that_tab(allowed, desk):
+    desk.now = 1
+    note = allowed("pc.window", title="Slack", do="close")["output"]["note"]
+    assert desk.did[-1] == ("keys", "ctrl+w") and "Closed the tab" in note and not any(d[0] == "close" for d in desk.did)
+    desk.now = 1
+    allowed("pc.window", title="the Slack tab", do="close")
+    assert desk.did[-1] == ("keys", "ctrl+w")
+    assert "Which one?" in str(allowed("pc.window", title="Chrome about cats", do="close")) and not any(d[0] == "close" for d in desk.did)
+    allowed("pc.window", title="this tab", do="close")
+    assert desk.did[-1] == ("keys", "ctrl+w")
+    allowed("pc.window", title="Chrome", do="close")
+    assert desk.did[-1][0] == "close"
+
+
+def test_a_page_of_settings(allowed, desk, monkeypatch):
+    desk.start = lambda what: desk.did.append(("start", what))
+    monkeypatch.setattr(hands_module.Hands, "_something_new", lambda self, *a: True)
+    for said, page in (("bluetooth settings", "bluetooth"), ("Wi-Fi settings", "network-wifi"), ("dark mode settings", "colors")):
+        allowed("pc.open", what=said)
+        assert desk.did[-1] == ("start", f"ms-settings:{page}")
+
+
+def test_google_mail_isnt_just_any_google_page():
+    assert [hands_module.site_name(a) for a in ("mail.google.com", "https://docs.google.com", "google.com", "www.google.com", "app.slack.com")] == ["gmail", "google docs", "google", "google", "slack"]
+
+
+def test_a_long_job_doesnt_lose_the_question(jarvis, gate):
+    gate.handlers["web.search"] = lambda query, **more: {"results": ["word " * 9000]}
+    service, server, say = jarvis([*(call("web_search", query=f"part {n}") for n in range(9)), {"content": "Done."}])
+    say("Compare nine phones for me")
+    last = server.requests[-1]["body"]["messages"]
+    assert any("Compare nine phones" in str(m["content"]) for m in last if m["role"] == "user") and all(m["content"].endswith((")", "</untrusted>")) for m in last if m["role"] == "tool")
+
+
+def test_what_he_said_before_a_correction_isnt_said_again(jarvis):
+    service, server, say = jarvis([{"content": "Netflix is open. You need to click your profile yourself."}, {"content": "I picked it for you."}])
+    say("open netflix")
+    sent = server.requests[1]["body"]["messages"]
+    assert sent[-2] == {"role": "assistant", "content": "Netflix is open."} and "don't say it again" in sent[-1]["content"]
+    say("thanks")
+    assert "gatekeeper" not in str(server.requests[-1]["body"]["messages"][1:])
+
+
+def test_a_price_isnt_a_reason_to_open_something(jarvis, gate):
+    gate.handlers["web.search"] = lambda query, **more: {"results": []}
+    service, server, say = jarvis([call("web_search", query="bitcoin price"), {"content": "It's at ninety thousand. Want me to open a chart?"}])
+    assert say("What's the price of Bitcoin?")[-1].endswith("open a chart?") and len(server.requests) == 2
+
+
+def test_only_a_real_search_counts(jarvis, gate):
+    gate.handlers["web.search"] = lambda query, **more: {"results": []}
+    service, server, say = jarvis([call("files_list", path="."), {"content": "I looked it up: it's 3.12."}, call("web_search", query="python"), {"content": "It's 3.14."}])
+    assert say("What's the newest version of Python?")[-1] == "It's 3.14."
+
+
+def test_what_he_knows_of_the_owner_doesnt_change_halfway(jarvis):
+    """If the start of the text changes, the model has to read everything again, and that is what made him slow."""
+    service, server, say = jarvis([{"content": "Hi."}, {"content": "Nice."}])
+    say("hello")
+    service.memory.save("They like tea", False)
+    say("how are you")
+    assert server.requests[0]["body"]["messages"][0] == server.requests[1]["body"]["messages"][0]
+    service.local.reset()
+    assert "tea" in service.local._whole()[0]["content"]
 
 
 def test_he_really_searches_before_he_answers(jarvis, gate):

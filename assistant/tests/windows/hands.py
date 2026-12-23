@@ -201,6 +201,10 @@ try:
     check("a PDF is read", "1,250 rupees" in Files(None).read(str(mine / "invoice march.pdf")))
     for name in ("invoice march.pdf", "to do.txt"):
         step(f"open {name}", lambda: hands.file(str(mine / name)))
+        end = time.time() + 90  # the first start of Edge takes long here
+        while time.time() < end and not any(name.split(".")[0] in w.title for w in desk.windows()):
+            time.sleep(0.5)
+        print("  windows:", [w.title for w in desk.windows()][:4])
         check(f"{name} is on the screen", any(name.split(".")[0] in w.title for w in desk.windows()))
 
     print("== Live eyes and the orb")

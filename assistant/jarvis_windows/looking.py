@@ -21,7 +21,7 @@ SCREEN_NAMED = re.compile(rf"{_SOFT}(?:(?:its|it is|thats|i mean|i meant|on|not 
 WEBCAM = re.compile(rf"{_SOFT}(?:(?:open|turn on|switch on|start|use|access|activate|look through|see through|watch through|watch|check|(?:go|switch)(?: over| back)? to) {_WEBCAM}"
                     rf"|(?:turn|switch) {_WEBCAM} on|(?:look at|watch|see) me(?: (?:through|on|with|in|over|from) {_WEBCAM})?){_LATER}")
 STOP = re.compile(rf"{_SOFT}(?:(?:stop|quit|dont|do not) (?:watch(?:ing)?|look(?:ing)?|see(?:ing)?|spy(?:ing)?|monitor(?:ing)?|record(?:ing)?)(?: (?:at|on|through|over))?(?: (?:me|it|{_SCREEN}|{_WEBCAM}))?"
-                  rf"|(?:turn|switch|shut) off {_WEBCAM}|(?:turn|switch|shut) {_WEBCAM} off|close {_WEBCAM}|close your eyes){_LATER}")
+                  rf"|(?:turn|switch|shut) off {_WEBCAM}|(?:turn|switch|shut) {_WEBCAM} off|close {_WEBCAM}|close your eyes|(?:(?:stop|end|close)|(?:turn|switch|shut) off) (?:the |your |my )?(?:eyes|(?:live |screen )?(?:view|feed))){_LATER}")
 
 # In a longer sentence, only when it's clearly something for Jarvis to do.
 IN_SCREEN = re.compile(rf"\b(?:look at|watch|see|check|analy[sz]e|read|whats(?: this| that)?(?: \w+)? on|what is(?: this| that)?(?: \w+)? on|what do you (?:see|think)(?: \w+){{0,4}} on) {_SCREEN}\b"

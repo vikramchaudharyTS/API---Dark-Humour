@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from enum import Enum
+from fnmatch import fnmatch
 from pathlib import Path
 
 from jarvis_common.schema import SchemaError
@@ -37,10 +38,22 @@ def _reject_windows_tricks(path: str) -> None:
         raise SchemaError("':' can only follow the drive letter")
 
 
+def _moved(path: Path) -> Path:
+    """Windows often keeps the desktop, documents and pictures in OneDrive. People still call it their desktop."""
+    home = Path.home()
+    try:
+        first = path.relative_to(home).parts[:1]
+    except ValueError:
+        return path
+    if first and first[0].casefold() in ("desktop", "documents", "pictures") and not (home / first[0]).exists() and (home / "OneDrive" / first[0]).is_dir():
+        return home / "OneDrive" / path.relative_to(home)
+    return path
+
+
 def resolve(path: str, config) -> Path:
     if WINDOWS:
         _reject_windows_tricks(path)
-    expanded = Path(os.path.expanduser(path))
+    expanded = _moved(Path(os.path.expanduser(path)))
     if not expanded.is_absolute():
         expanded = config.workspace / expanded
     return Path(os.path.realpath(expanded))
@@ -58,7 +71,7 @@ def zone(path: Path, config) -> Zone:
         return Zone.PROTECTED
     if _inside(path, config.workspace):
         return Zone.WORKSPACE
-    if any(_inside(path, root) for root in config.readable_roots):
+    if any(_inside(path, _moved(root)) for root in config.readable_roots):
         return Zone.READABLE
     return Zone.OTHER
 
@@ -72,7 +85,7 @@ def similar(path: Path) -> Path:
     """The file that was meant when there is none with exactly this name: people leave out the ending, or a dash."""
     key = lambda name: "".join(c for c in name.casefold() if c.isalnum())
     try:
-        files = [f for f in path.parent.iterdir() if f.is_file()] if key(path.name) else []
+        files = [f for f in path.parent.iterdir() if f.is_file() and not f.name.startswith(("~$", ".")) and f.suffix.casefold() not in (".crdownload", ".part", ".tmp")] if key(path.name) else []
         for fits in (lambda f: key(f.name) == key(path.name), lambda f: key(f.stem) == key(path.name) or key(f.stem) == key(path.stem),
                      lambda f: len(key(path.stem)) > 3 and key(path.stem) in key(f.stem)):
             if found := [f for f in files if fits(f)]:
@@ -82,9 +95,42 @@ def similar(path: Path) -> Path:
     return path
 
 
+def _fitting(path: Path, config, leave: list[Path]) -> list[Path]:
+    """The files a pattern like *.pdf stands for, so the owner sees and approves each of them by name."""
+    if "*" not in str(path):
+        return [path]
+    if "*" in str(path.parent):
+        raise SchemaError("a * can only be in the last part of a path")
+    pattern = path.name.replace("[", "[[]").replace("?", "[?]")
+    found = path.parent.iterdir() if path.parent.is_dir() else ()
+    return sorted(resolve(str(f), config) for f in found if fnmatch(f.name, pattern) and not f.name.startswith(".") and f.name.casefold() != "desktop.ini" and f not in leave)
+
+
+def _some(found: list) -> list:
+    if not found:
+        raise SchemaError("no file fits that; files_list shows what there is")
+    if len(found) > 500:
+        raise SchemaError(f"that's {len(found)} files; do at most 500 at a time")
+    return found
+
+
+def _meant(said: str, path: Path, action: str, config) -> Path:
+    """There is nothing at that path. People, and small models, leave out the folder or the ending."""
+    alone = not set("/\\") & set(said.strip())
+    if action == "files.list":
+        folder = resolve(f"~/{said.strip()}", config) if alone else path
+        return folder if folder.is_dir() else path
+    for place in [path, *((resolve(str(root / said.strip()), config) for root in config.readable_roots) if alone else ())]:
+        if place.exists() or (place := similar(place)).exists():
+            return place
+    return path
+
+
 def raw_paths(action: str, args: dict) -> list[str]:
     if action == "files.move":
         return [move[end] for move in args["moves"] for end in ("from", "to")]
+    if action == "files.trash":
+        return args["paths"]
     if action.startswith("files.") or action == "pc.file":
         return [args["path"]]
     if action.startswith("video."):
@@ -103,10 +149,20 @@ def absolutise(action: str, args: dict, config) -> dict:
     """Return args with every path replaced by its fully resolved absolute form, so what
     the owner reads in the approval is exactly what will be used."""
     if action == "files.move":
-        return {"moves": [{end: str(resolve(move[end], config)) for end in ("from", "to")} for move in args["moves"]]}
+        ends = [resolve(move["to"], config) for move in args["moves"]]
+        moves = []
+        for move, end in zip(args["moves"], ends):
+            start = resolve(move["from"], config)
+            into = "*" in start.name or move["to"].endswith(("/", "\\")) or start.suffix and not end.suffix  # "to" is a folder, also when it isn't there yet
+            moves += [{"from": str(file), "to": str(end / file.name if into else end)} for file in _fitting(start, config, ends)]
+        return {"moves": _some(moves)}
+    if action == "files.trash":
+        return {"paths": _some([str(file) for path in args["paths"] for file in _fitting(resolve(path, config), config, [])])}
     if action.startswith("files.") or action == "pc.file":
         path = resolve(args["path"], config)
-        return {**args, "path": str(similar(path) if action in ("files.read", "files.image", "pc.file") and not path.exists() else path)}
+        if action in ("files.read", "files.image", "files.list", "pc.file") and not path.exists():
+            path = _meant(args["path"], path, action, config)
+        return {**args, "path": str(path)}
     if action.startswith("video."):
         path = resolve(args["file"], config)
         return {**args, "file": str(path if path.exists() else similar(path))}

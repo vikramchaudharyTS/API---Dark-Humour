@@ -1,5 +1,6 @@
 """Whatever the owner downloads last can be opened and read."""
 
+import time
 import zipfile
 
 import pytest
@@ -28,7 +29,7 @@ def test_a_pdf(tmp_path, read):
 def test_a_scanned_pdf_is_shown(tmp_path, read):
     Image.new("RGB", (800, 600), "white").save(tmp_path / "scan.pdf")
     out = read("scan.pdf")
-    assert out["image"] and "scan" in out["note"]
+    assert out["image"] and "scan" in out["note"] and out["text"] == "scan.pdf"
 
 
 def test_word_powerpoint_and_opendocument(tmp_path, read):
@@ -44,7 +45,7 @@ def test_excel(tmp_path, read):
     packed(tmp_path / "a.xlsx", xl__workbook='<w><sheets><sheet name="Trades"/></sheets></w>', xl__sharedStrings="<s><si><t>Day</t></si><si><r><t>Pro</t></r><r><t>fit</t></r></si></s>",
            xl__styles='<s><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></s>',
            xl__worksheets__sheet1='<w><sheetData><row><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row><row><c s="1"><v>46379</v></c><c><v>210.5</v></c></row><row/></sheetData></w>')
-    assert read("a.xlsx") == "[sheet Trades]\nDay | Profit\n2026-12-23 | 210.5"
+    assert read("a.xlsx") == "[sheet 1]\nDay | Profit\n2026-12-23 | 210.5"
 
 
 def test_text_pictures_and_zips(tmp_path, read):
@@ -71,3 +72,44 @@ def test_a_small_file_that_unpacks_to_something_enormous(tmp_path, read):
         file.writestr("word/document.xml", b"<a>" + b" " * 40_000_000 + b"</a>")
     with pytest.raises(ValueError, match="too big"):
         read("bomb.docx")
+
+
+def test_a_bank_statement_keeps_its_columns(tmp_path, read):
+    with zipfile.ZipFile(tmp_path / "bank.xlsx", "w") as file:
+        for name, text in {
+            "xl/workbook.xml": '<w xmlns:r="r"><sheets><sheet name="Feb" r:id="b"/><sheet name="Jan" r:id="a"/></sheets></w>',
+            "xl/_rels/workbook.xml.rels": '<r><x Id="a" Target="worksheets/sheet1.xml"/><x Id="b" Target="/xl/worksheets/sheet2.xml"/></r>',
+            "xl/styles.xml": '<s><numFmts><numFmt numFmtId="170" formatCode="dd/mm/yyyy"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="170"/></cellXfs></s>',
+            "xl/worksheets/sheet1.xml": '<w><sheetData><row><c r="A1" t="n" s="1"><v>46357</v></c><c r="C1" t="n"><v>500</v></c><c r="D1" t="b"><v>1</v></c></row></sheetData></w>',
+            "xl/worksheets/sheet2.xml": '<w><sheetData><row><c r="A1" s="1"><v>0.395833333</v></c></row></sheetData></w>'}.items():
+            file.writestr(name, text)
+    assert read("bank.xlsx") == "[sheet Feb]\n09:30\n[sheet Jan]\n2026-12-01 |  | 500 | TRUE"
+
+
+def test_tables_and_text_boxes_in_word(tmp_path, read):
+    packed(tmp_path / "t.docx", word__document2='<w:d xmlns:w="w" xmlns:m="m"><w:tbl><w:tr><w:tc><w:p><w:t>Rent</w:t></w:p></w:tc><w:tc><w:p><w:t>900</w:t></w:p></w:tc></w:tr></w:tbl>'
+           '<w:p><m:Choice><w:t>box</w:t></m:Choice><m:Fallback><w:t>box</w:t></m:Fallback></w:p></w:d>')
+    assert read("t.docx") == "Rent | 900\nbox"
+    packed(tmp_path / "deep.docx", word__document='<w:d xmlns:w="w">' + "<w:p>" * 30_000 + "<w:t>deep</w:t>" + "</w:p>" * 30_000 + "</w:d>")
+    began = time.monotonic()
+    assert read("deep.docx") == "deep" and time.monotonic() - began < 8
+
+
+def test_locked_and_old_files(tmp_path, read):
+    (tmp_path / "secret.xlsx").write_bytes(b"\xd0\xcf\x11\xe0rest")
+    with pytest.raises(ValueError, match="password"):
+        read("secret.xlsx")
+    (tmp_path / "old.txt").write_bytes("café £5".encode("cp1252"))
+    assert read("old.txt") == "café £5"
+
+
+def test_photos_the_right_way_up_and_see_through_pictures(tmp_path, read):
+    import base64
+    import io
+
+    seen = lambda name: Image.open(io.BytesIO(base64.b64decode(read(name)["image"])))
+    turned = Image.Exif()
+    turned[0x0112] = 6
+    Image.new("RGB", (400, 200)).save(tmp_path / "phone.jpg", exif=turned)
+    Image.new("RGBA", (50, 50), (0, 0, 0, 0)).save(tmp_path / "logo.png")
+    assert seen("phone.jpg").size == (200, 400) and min(seen("logo.png").getpixel((5, 5))) > 240 and "logo.png" not in read("logo.png")["note"]

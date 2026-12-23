@@ -118,10 +118,18 @@ class Web:
                 found = self._brave(query, news)
             except Exception as err:
                 problems.append(f"Brave: {type(err).__name__}: {err}"[:200])
+        aside = ThreadPoolExecutor(1)
+        page = None if news else aside.submit(self._encyclopedia, query)  # for facts, better than whatever is popular this week
         for pause in (0, 1.5):
             if not found:
                 time.sleep(pause)
                 found = self._everywhere(query, news, problems)
+        try:
+            if about := page and page.result(3):
+                found = [about, *(item for item in found if item["url"] != about["url"])]
+        except Exception as err:
+            problems.append(f"Wikipedia: {type(err).__name__}: {err}"[:200])
+        aside.shutdown(wait=False, cancel_futures=True)
         if not found:
             raise RuntimeError("the search engines didn't answer. " + "; ".join(problems) if problems else "nothing was found")
         for item in filter(lambda item: item["url"], found):  # these may now be opened without asking
@@ -168,6 +176,22 @@ class Web:
             except Exception as err:
                 problems.append(f"{name}: {type(err).__name__}: {err}"[:200])
         return combine(query, answers)
+
+    def _encyclopedia(self, query: str) -> dict | None:
+        """The start of the Wikipedia page about exactly this, if there is one."""
+        said = re.findall(r"\w+", query)
+        topic = [w for w in said if w.casefold() not in SMALL_WORDS | NOT_THE_TOPIC]
+        if not topic:
+            return None
+        address = "https://en.wikipedia.org/w/api.php?" + urlencode({"action": "query", "format": "json", "generator": "search", "gsrlimit": 3, "gsrsearch": " ".join(topic),
+                                                                     "prop": "extracts", "exintro": 1, "explaintext": 1, "exlimit": 3, "exchars": 1200})
+        pages = sorted(json.loads(self._get(address, None, 3, 6)[0]).get("query", {}).get("pages", {}).values(), key=lambda p: p.get("index", 9))
+        words = {w.casefold() for w in said}
+        for page in pages:
+            name = re.sub(r"\s*\(.*?\)", "", page["title"])
+            if page.get("extract") and {w.casefold() for w in re.findall(r"\w+", name)} <= words:
+                return {"title": f"{page['title']} - Wikipedia", "url": "https://en.wikipedia.org/wiki/" + quote(page["title"].replace(" ", "_")), "summary": page["extract"]}
+        return None
 
     def _wikipedia(self, query: str) -> list[dict]:
         address = "https://en.wikipedia.org/w/api.php?" + urlencode({"action": "query", "list": "search", "format": "json", "srlimit": 5, "srsearch": " ".join(key_words(query))})
@@ -234,6 +258,9 @@ def _result(title: str, url: str, summary: str, when: str = "") -> dict:
 
 
 SMALL_WORDS = set("the and for who what when where why how which was were are is did does has have with from that this about into can you your an of on in at to is it or my me do be".split())
+
+
+NOT_THE_TOPIC = set("interesting fun random some few facts fact things thing history story stories about company brand founder founded founders origin information info wikipedia tell give latest newest current today now 2024 2025 2026 2027".split())
 
 
 def key_words(query: str) -> list[str]:

@@ -190,10 +190,23 @@ def test_search_needs_no_account_and_reads_the_first_pages(gate, config, monkeyp
     assert news["https://n.example/"]["when"] == "2026-12-23" and "https://a.example" in news
 
 
+def test_facts_come_from_the_page_about_it_first(gate, config):
+    web = Web(config, gate.store)
+    asked = []
+
+    def get(url, headers=None, redirects=5, timeout=20):
+        asked.append(url)
+        return json.dumps({"query": {"pages": {"1": {"index": 1, "title": "Red Bull Racing", "extract": "A racing team."}, "2": {"index": 2, "title": "Red Bull", "extract": "Founded by Mateschitz and Yoovidhya."}}}}), ""
+    web._get, web._read_along = get, lambda *a: None
+    web._everywhere = lambda *a: [{"title": "Red Bull wins again", "url": "https://sport.example/", "summary": "news"}]
+    found = web.search("interesting facts about Red Bull")["results"]
+    assert found[0]["title"] == "Red Bull - Wikipedia" and "Yoovidhya" in found[0]["summary"] and found[1]["url"] == "https://sport.example/" and "gsrsearch=Red+Bull&" in asked[0]
+
+
 def test_a_search_that_fails_everywhere_says_so(gate, config, monkeypatch):
     web = Web(config, gate.store)
     monkeypatch.setattr(web_module.time, "sleep", lambda seconds: None)
-    web._feed = web._engines = web._wikipedia = lambda *anything: 1 / 0
+    web._feed = web._engines = web._wikipedia = web._encyclopedia = lambda *anything: 1 / 0
     with pytest.raises(RuntimeError, match="didn't answer"):
         web.search("x")
 

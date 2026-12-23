@@ -22,7 +22,9 @@ OLD_SETTINGS = (
     ("[screen]                          # mouse, keyboard and screenshots on this computer\nenabled = false\n",
      "[screen]                          # let Jarvis watch your screens live, and use the mouse and keyboard (he asks first)\nenabled = true\n"),
     ('readable_folders = ["~/Videos"]   # Jarvis can read here, never write\n',
-     'readable_folders = ["~/Videos", "~/Downloads"]   # Jarvis can read here, never write\n'),
+     'readable_folders = ["~/Videos", "~/Downloads", "~/Desktop", "~/Pictures"]   # Jarvis can read here, never write\n'),
+    ('readable_folders = ["~/Videos", "~/Downloads"]   # Jarvis can read here, never write\n',
+     'readable_folders = ["~/Videos", "~/Downloads", "~/Desktop", "~/Pictures"]   # Jarvis can read here, never write\n'),
 )
 CAMERA = "\n[camera]                          # let Jarvis watch through the webcam live (he asks first)\nenabled = true\n"
 

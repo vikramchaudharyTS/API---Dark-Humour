@@ -36,9 +36,9 @@ class Stopped(Exception):
 class Excuse(Exception):
     """It was about to say it can't do something it can, or to ask whether it should do what the owner just asked."""
 
-    def __init__(self, said: str, note: str):
+    def __init__(self, said: str, note: str, before: list[str] = ()):
         super().__init__(said)
-        self.note = note
+        self.note, self.before = note, list(before)  # before: what it had already said out loud
 
 
 class _Stream:
@@ -131,6 +131,9 @@ class LocalBrain:
         self._where = where or (lambda: {"url": config.local_url or "http://127.0.0.1:8080"})
         self._tools = [{"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}} for t in toolbox.tools.values()]
         self._longest = config.local_context * 3 // 6  # characters of one tool result, or a single web page fills the model's memory
+        self._known: str | None = None  # what it was told about the owner, for this conversation
+        self._used = 0.0
+        self._acted = False
         self._look_first = 0  # 1: it hasn't searched yet, so it can't say it did. 2: and this is a question to look up before answering
         self._must = False  # its next step has to be a tool
         self._asked = ""  # what the owner said last
@@ -142,13 +145,18 @@ class LocalBrain:
 
     def _body(self, messages: list[dict], **options) -> dict:
         messages = [{key: value for key, value in m.items() if key not in OURS} for m in messages]
-        return {"model": self._cfg.local_model, "stream": True, "id_slot": self.slot, "chat_template_kwargs": {"enable_thinking": self._cfg.local_thinking}, "messages": messages, **options}
+        return {"model": self._cfg.local_model, "stream": True, "id_slot": self.slot, "chat_template_kwargs": {"enable_thinking": self._cfg.local_thinking},
+                "temperature": 0.7, "top_p": 0.8, "top_k": 20, "messages": messages, **options}
 
     def _whole(self) -> list[dict]:
-        about = self._about()  # last, so the model only has to read the end again when it changes
+        if self._known is None or not self._messages:  # not at every change: the model would have to read everything after it again
+            self._known = self._about()
+        about = self._known
         return [{"role": "system", "content": f"{self._system}\n\n{about}" if about else self._system}, *self._messages]
 
     def _with_tools(self, **options) -> dict:
+        if self._messages and (self._messages[-1]["role"] == "tool" or self._messages[-1].get("note")):
+            options.setdefault("temperature", 0.3)  # now it's about getting it right, not about being original
         return self._body(self._whole(), **({"tools": self._tools} if self._tools else {}), **options)
 
     def _ask(self, tell, honest: bool = False) -> tuple[dict, bool]:
@@ -164,17 +172,20 @@ class LocalBrain:
             return self._ask_once(tell, honest)
 
     def _ask_once(self, tell, honest: bool) -> tuple[dict, bool]:
-        text, calls, sentences, done = "", [], Sentences(), True
+        text, calls, sentences, done, spoken = "", [], Sentences(), True, []
 
         def pass_on(new: list[str]) -> bool:
             for sentence in new:
                 if honest and not calls and excuses.excuse(sentence):
-                    raise Excuse(sentence, excuses.TOOLS)
+                    raise Excuse(sentence, excuses.TOOLS, spoken)
                 if self._look_first and not calls and (excuses.searched(sentence) or self._look_first > 1 and not excuses.promise(sentence)):
-                    raise Excuse(sentence, excuses.SEARCH)
-                if honest and not calls and excuses.needless(sentence, self._asked):
-                    raise Excuse(sentence, excuses.JUST_DO_IT)
-            return all([tell(s) for s in new]) if tell else True
+                    raise Excuse(sentence, excuses.SEARCH, spoken)
+                if honest and not self._acted and not calls and excuses.needless(sentence, self._asked):
+                    raise Excuse(sentence, excuses.JUST_DO_IT, spoken)
+                if tell and not tell(sentence):
+                    return False
+                spoken.append(sentence)
+            return True
         try:
             for piece in _Stream(self._where(), self._with_tools(**({"tool_choice": "required"} if self._must else {})), stop=(lambda: not tell("")) if tell else None):
                 words = piece.get("content") or ""
@@ -194,7 +205,7 @@ class LocalBrain:
         if not done:
             return {"role": "assistant", "content": text}, False
         done = pass_on(sentences.rest())
-        return {"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})}, done
+        return {"role": "assistant", "content": text, **({"tool_calls": calls} if calls and done else {})}, done
 
     def _trim(self) -> None:
         """Forget the oldest whole exchanges when the model's window fills up (about 3 characters per token)."""
@@ -202,11 +213,20 @@ class LocalBrain:
         def size() -> int:
             parts = [p for m in self._messages for p in (m["content"] if isinstance(m["content"], list) else [{"text": m["content"] or ""}])]
             return sum(len(p["text"]) if "text" in p else PICTURE for p in parts)
-        while size() > budget:
-            later = [i for i, m in enumerate(self._messages) if m["role"] == "user" and i > 0]
+        if size() <= budget:
+            return
+        while size() > budget * 2 // 3:  # a good piece at once: the model has to read everything again after this
+            later = [i for i, m in enumerate(self._messages) if i and m["role"] == "user" and not m.get("note") and not m.get("screen")]
             if not later:
                 break
             del self._messages[:later[0]]
+        self._known = None
+        for message in self._messages:  # one long job: keep the question, shorten what the first tools said
+            if size() <= budget:
+                break
+            if message["role"] == "tool" and len(message["content"]) > 400:
+                end = "\n</untrusted>" if message["content"].endswith("</untrusted>") else ""
+                message["content"] = message["content"][:300] + "\n… (an older result, shortened)" + end
 
     def warm_up(self) -> None:
         """Load the model and let it read its instructions, so the first answer doesn't have to wait for that."""
@@ -277,16 +297,19 @@ class LocalBrain:
     def run(self, text: str, tell=None, on_tool=lambda name: None, view: View | None = None) -> str:
         """One owner turn. With tell, the answer also goes out sentence by sentence while it is written."""
         self._forget_views()
-        start, acted, self._asked = len(self._messages), False, text
+        start, acted, self._acted, self._asked = len(self._messages), False, False, text.replace(excuses.LOOK_UP, "")
+        if time.monotonic() - self._used > 900:
+            self._known = None
+        self._used = time.monotonic()
         self._messages.append({"role": "user", "content": text} if view is None else {"role": "user", "view": True, "content": [
             {"type": "text", "text": view.text}, *map(_picture, view.pictures), {"type": "text", "text": text}]})
         able = [name for name in ("pc_look", "pc_open", "pc_click", "pc_type", "eyes_screen", "eyes_camera") if name in self.toolbox.tools]
-        corrected, promised, failed, self._must = 0, False, False, False
-        self._look_first = 0 if "web_search" not in self.toolbox.tools else 2 if excuses.LOOK_UP in text else 0 if any(m["role"] == "tool" for m in self._messages) else 1
+        corrected, searches, promised, failed, self._must = 0, 0, False, False, False
+        self._look_first = 0 if "web_search" not in self.toolbox.tools else 2 if excuses.LOOK_UP in text else 0 if any(m.get("name") in ("web_search", "web_fetch") for m in self._messages) else 1
         for _ in range(MAX_STEPS):
             if tell and not tell(""):  # the owner said something else before anything was answered
                 if not acted:
-                    del self._messages[start:]
+                    del self._messages[start + 1:]  # what the owner said stays: the rest of it may be coming now
                 return ""
             if sum(1 for m in self._messages if m.get("screen")) > 5:
                 self._forget_screens(keep=2)
@@ -296,13 +319,16 @@ class LocalBrain:
             except Excuse as err:
                 corrected += 1
                 if err.note is excuses.SEARCH:
-                    self._look_first, self._must = (0, False) if self._must else (self._look_first, True)  # once; after that it may say what it knows
+                    searches += 1
+                    self._look_first, self._must = (0, False) if searches > 1 else (self._look_first, True)  # after that it may say what it knows
                 start -= before - len(self._messages)
-                self._nudge(err.note.format(said=str(err)[:200], tools=", ".join(able)))
+                if err.before:
+                    self._messages.append({"role": "assistant", "content": " ".join(err.before), "note": True})
+                self._nudge(err.note.format(said=str(err)[:200], tools=", ".join(able)) + (" The owner already heard what you said before that; don't say it again." if err.before else ""))
                 continue
             start -= before - len(self._messages)  # old messages may have been forgotten to make room
             if not finished and not message["content"] and not acted:
-                del self._messages[start:]
+                del self._messages[start + 1:]  # what the owner said stays: the rest of it may be coming now
                 return ""
             self._messages.append(message)
             if not finished:
@@ -316,11 +342,13 @@ class LocalBrain:
                     self._nudge(excuses.DO_IT)
                     continue
                 return message["content"].strip()
-            pictures, self._must, self._look_first = [], False, 0
+            pictures, self._must, self._acted = [], False, True
             for call in calls:
                 name = call["function"]["name"]
                 self._activity(f"Using {name.replace('_', ' ')} (local)")
                 on_tool(name)
+                if name in ("web_search", "web_fetch"):
+                    self._look_first = 0
                 try:
                     args = json.loads(call["function"]["arguments"] or "{}")
                     if name == "pc_open" and isinstance(args, dict) and args.get("browser") and not self._named(args["browser"]):
@@ -333,6 +361,8 @@ class LocalBrain:
                 if len(shown) > self._longest:
                     end = "\n</untrusted>" if shown.endswith("</untrusted>") else ""  # the marker must stay closed
                     shown = shown[:self._longest] + f"\n… cut here, {len(shown):,} characters in total" + end
+                if name == "web_search" and not result.error:
+                    shown += "\n(Tell the owner only what these results say. No names, dates or numbers that aren't in them; leave out what you can't find there.)"
                 self._messages.append({"role": "tool", "tool_call_id": call["id"], "name": name, "content": ("ERROR " if result.error else "") + shown, **({"screen": True} if name.startswith("pc_") else {})})
                 if result.image:
                     pictures.append(_picture(result.image))

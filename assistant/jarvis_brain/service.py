@@ -88,17 +88,19 @@ class Service:
             answer = brain.run(self._stamp(text), view=view)
             self._say(answer)
             return answer
-        said, wanted = [], True
+        said, wanted, waiting = [], True, False
 
-        def tell(sentence: str) -> bool:
+        def tell(sentence: str, answer: bool = True) -> bool:
             nonlocal wanted
-            said.append(sentence) if sentence else None
+            said.append(sentence) if sentence and answer else None
             wanted = self.gate.call("part", text=sentence, turn=turn)
             return wanted
 
         def on_tool(name: str) -> None:
-            if not said and name.startswith(SLOW):
-                tell(random.choice(WAIT_WORDS))
+            nonlocal waiting
+            if not said and not waiting and name.startswith(SLOW):
+                waiting = True
+                tell(random.choice(WAIT_WORDS), answer=False)
         answer = brain.run(self._stamp(text), tell, on_tool, view)
         if answer:
             self.gate.call("say", text=answer, spoken=True, turn=turn)

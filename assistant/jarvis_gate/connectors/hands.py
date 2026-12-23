@@ -12,13 +12,16 @@ import os
 import re
 import socket
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
 from ..eyes import _gist, differs, jpeg
+from .computer import pick_app
 from .desk import BROWSERS, Folder, Thing, Window
 
 PROGRAMS = {program.removesuffix(".exe"): name for name, program in BROWSERS.items()}  # "msedge": "edge"
+BROWSER_NAMES = {*PROGRAMS, *PROGRAMS.values(), "google chrome", "microsoft edge", "browser"}
 LONGEST = 1280  # pixels of a picture, enough to read a page
 MAX_THINGS, MAX_TEXT = 90, 6500
 
@@ -35,16 +38,36 @@ MESSAGE = re.compile(r"\b(?:message|reply|comment|post|tweet|whats happening|mai
 COMMANDS = {"cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "openconsole", "conhost", "wsl", "bash", "mintty", "regedit", "putty", "taskschd", "mmc"}
 COMMAND = re.compile(r"\b(?:powershell|pwsh|cmd(?:\.exe)?(?: |$)|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|msiexec|javascript:|reg (?:add|delete))", re.IGNORECASE)
 # Files that only show or play something. Opening anything else may run it, so that asks.
-QUIET = {".pdf", ".txt", ".md", ".csv", ".log", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".heic", ".avif", ".tif", ".tiff",
+QUIET = {".pdf", ".txt", ".md", ".csv", ".log", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".jfif", ".heic", ".avif", ".tif", ".tiff",
          ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".psd", ".aep", ".prproj", ".zip"}
-A_FILE = re.compile(rf"(?:[a-z]:[\\/]|[~.]?[\\/]).*|[^/:]+(?:{'|'.join(re.escape(e) for e in QUIET - {'.md', '.mov', '.zip'})})", re.IGNORECASE)  # those three are also endings of websites
+_ENDINGS = QUIET - {".md", ".mov", ".zip"} | {".xls", ".xlsm", ".doc", ".docm", ".ppt", ".rtf", ".jfif", ".rar", ".7z", ".exe", ".msi", ".html", ".json"}  # those three are also endings of websites
+A_FILE = re.compile(rf"(?:[a-z]:[\\/]|[~.]?[\\/]).*|[^/:]+(?:{'|'.join(re.escape(e) for e in _ENDINGS)})", re.IGNORECASE)
+SETTINGS = {"bluetooth": "bluetooth", "wi ?fi|internet": "network-wifi", "vpn": "network-vpn", "night": "nightlight", "bright|display|screen|resolution|monitor": "display", "dark|light|color|colour|theme": "colors",
+            "sound|audio|speaker|microphone": "sound", "storage|disk": "storagesense", "update": "windowsupdate", "battery|power|sleep": "powersleep", "notif": "notifications", "printer": "printers",
+            "startup": "startupapps", "app": "appsfeatures", "mouse|touchpad": "mousetouchpad"}
 BIN = re.compile(r"\b(?:recycle bin|bin|trash|rubbish|garbage)\b", re.IGNORECASE)
 ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)+[a-z]{2,24}(?::\d+)?(?:[/?#]\S*)?|https?://\S+", re.IGNORECASE)
 PLACE = re.compile(r"\W*(\d{1,4})\s*[,;/ ]\s*(\d{1,4})\W*")
+# Where enter starts whatever was typed, places with a command line inside another app, and apps where enter (or alt+s) sends.
+STARTERS = {"explorer", "searchhost", "searchapp", "searchui", "startmenuexperiencehost", "shellexperiencehost"}
+MENUS = STARTERS - {"explorer", "shellexperiencehost"}  # the start menu; pc_open starts apps without it
+EDITORS = {"code", "cursor", "windsurf", "devenv", "idea64", "pycharm64", "webstorm64"}
+CONSOLE = re.compile(r"\b(?:console|terminal|command)\b", re.IGNORECASE)
+CHATS = re.compile(r"\b(?:gmail|outlook|mail|inbox|whatsapp|telegram|slack|discord|teams|messenger|signal|instagram|messages?|chat|linkedin)\b", re.IGNORECASE)
+CONTROL = re.compile(r"\W*(?:windows security|control panel|user accounts?|local (?:security|group) policy|services|device manager|registry)\b", re.IGNORECASE)
+RISKY_SETTING = re.compile(r"\b(?:remote|real ?time|protection|firewall|defender|tamper|developer|sign ?in|passwords?|pin|accounts?|reset|recovery|administrator|permissions?|sharing|proxy|encryption|bitlocker|uninstall)\b")
+ANSWER = re.compile(r"(?:yes(?: to all)?|ok|okay|continue|proceed|allow|next|replace\b.*|merge)")  # says little by itself; what matters is what the window asks
+WARNS = re.compile(r"\b(?:delete|permanently|recycle|remove|erase|format|overwrite|replace|uninstall|install|pay|purchase|restart|shut down|reset|registry|changes to (?:your|this) (?:device|computer|pc))\b", re.IGNORECASE)
+FOREIGN = re.compile(r"भुगतान|खरीद|भेज|हटा|मिटा|ऑर्डर|\b(?:kaufen|bezahlen|senden|löschen|bestellen|pagar|comprar|enviar|eliminar|borrar|acheter|payer|envoyer|supprimer|acquista|paga|invia|elimina)\b", re.IGNORECASE)
+PROGRAM_FILE = re.compile(r"\.(?:exe|msi|msix|appx|bat|cmd|ps1|vbs|vbe|wsf|hta|scr|pif|cpl|reg|jar|lnk|iso|img|docm|xlsm|pptm)\b", re.IGNORECASE)
+MORE = re.compile(r"(?:allow(?: access| once| this)?|confirm|run|run anyway|paste anyway|enable (?:content|macros)|save (?:changes|settings)|change password|turn (?:on|off)|(?:complete|confirm|make) (?:purchase|order|payment)|"
+                  r"schedule send|move to (?:trash|bin|recycle bin)|(?:rs |inr )?[\d ]+ (?:pay|buy|rent)|rent(?: [\d ]+)?)", re.IGNORECASE)
+ALIAS = {"control": "ctrl", "windows": "win", "super": "win", "cmd": "win", "return": "enter", "del": "delete"}
 SAYS = "This one matters, so I ask every time: "
 
 
 def _plain(text: str) -> str:
+    text = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
     return " ".join(re.sub(r"[^\w ]+", " ", text.replace("'", "").replace("’", "")).casefold().split())
 
 
@@ -64,6 +87,8 @@ def site_name(what: str) -> str:
     host, _, page = re.sub(r"^\w+://", "", what.casefold()).partition("/")
     if len(page.strip("/")) > 12 or host.startswith(("localhost", "127.")):
         return ""
+    if host.endswith(".google.com") and not host.startswith("www."):  # otherwise any search on Google would count as your mail
+        return {"mail": "gmail", "meet": "meet"}.get(host.split(".")[0], "google " + host.split(".")[0])
     parts = [p for p in host.split(":")[0].split(".") if p not in ("www", "app", "web", "m", "co", "in", "uk")]
     return parts[-2] if len(parts) > 1 else parts[0] if parts else ""
 
@@ -71,7 +96,13 @@ def site_name(what: str) -> str:
 def matters(words: str, kind: str = "button") -> bool:
     """Is this the name of something that shouldn't be pressed without asking? A long text is a title, not a button."""
     plain = _plain(words)
-    return kind != "text" and len(plain.split()) <= 7 and bool(IMPORTANT.match(plain))
+    longest = {"button": 40, "menu item": 40, "text": 4}.get(kind, 7)
+    return len(plain.split()) <= longest and bool(IMPORTANT.match(plain) or MORE.fullmatch(plain) or FOREIGN.search(words) and len(words.split()) <= 7)
+
+
+def _searching(where: Thing | None) -> bool:
+    """A search box, and not "Message #research" or "Message to Search team"."""
+    return bool(where and re.search(r"\bsearch\b", where.words, re.IGNORECASE) and not re.match(r"\W*(?:message|reply|type|write|send)\b", where.words, re.IGNORECASE))
 
 
 def best(words: str, things: list[Thing]) -> list[Thing]:
@@ -268,32 +299,74 @@ class Hands:
         window = self._window
         if thing and pressing and matters(thing.words, thing.kind):
             return SAYS + f"“{_short(thing.words, 60)}”."
-        if pressing and MONEY.search(f"{window.title} {self._address(window, self._things)}") and (thing is None or thing.kind in ("button", "link", "item", "thing")):
+        if pressing and MONEY.search(f"{window.title} {self._address(window, self._things)}") and (thing is None or thing.kind in ("button", "link", "item", "thing", "text", "menu item")):
             return SAYS + "this page is about paying."
+        words = _plain(thing.words) if thing and pressing else ""
+        if words and thing.kind in ("button", "checkbox", "choice", "dropdown", "slider") and words not in ("back", "close", "minimize", "maximize", "restore") \
+                and (CONTROL.match(window.title) or re.match(r"\W*settings\b", window.title, re.IGNORECASE) and RISKY_SETTING.search(words)):
+            return SAYS + "this changes how safe your PC is."
+        if ANSWER.fullmatch(words):
+            return self._warning()
         return ""
+
+    def _warning(self) -> str:
+        """Yes, OK and Continue say little. What matters is what the window asks."""
+        asks = self._window.kind == "#32770" and WARNS.search(" ".join([self._window.title, *(t.words for t in self._things)]))
+        return SAYS + "this window warns about something that's hard to undo." if asks else ""
 
     def _typing(self, text: str, enter: bool, where: Thing | None) -> str:
         """Why typing this needs the owner, or ""."""
-        window, enter = self._window, enter or "\n" in text
-        if window.program in COMMANDS or window.kind == "#32770" and window.program == "explorer" or COMMAND.search(text):
+        window, enter = self._window, enter or "\n" in text or "\r" in text
+        there = next((t.value for t in self._things if where and t.kind == "field" and t.box == where.box), "")  # typed in two halves is still one command
+        if window.program in COMMANDS or window.kind == "#32770" and window.program == "explorer" or any(COMMAND.search(t) for t in (text, there, there + text)) or where and CONSOLE.search(where.words) \
+                or enter and window.program in EDITORS and (where is None or not where.words):
             return SAYS + "this can run a command on your PC."
-        if enter and where and MESSAGE.search(where.words) and "search" not in where.words.casefold():
+        field = where is None or where.kind in ("field", "thing")
+        if enter and field and window.program in STARTERS and not (window.program == "explorer" and _searching(where)):
+            return SAYS + "this can start a program on your PC."
+        if enter and re.match(r"\s*(?:[\\/]{2}|file:)", there + text, re.IGNORECASE):
+            return SAYS + "this connects to another computer."
+        if enter and "\t" in text and window.program != "excel":
+            return SAYS + "this goes to another field or button and presses enter there."
+        if enter and field and not _searching(where) and (where and MESSAGE.search(where.words) or CHATS.search(window.title) and not (where and "address" in where.words.casefold())):
             return SAYS + "this sends what I typed."
-        return self._why(where, pressing=False) or (self._why(None) if enter and not (where and "search" in where.words.casefold()) else "")
+        return self._why(where, pressing=False) or (self._why(None) if enter and not _searching(where) else "")
+
+    def _opens(self, thing: Thing | None, twice: bool) -> str:
+        """Does this open something that can run? File Explorer often hides the ending, so look in the folder itself."""
+        risky = bool(thing and (PROGRAM_FILE.search(thing.words) or self._window.program in MENUS and thing.kind != "field"))
+        if thing and twice and not risky and self._window.program == "explorer" and thing.kind == "item":
+            files = [f for folder in self._desk.folders() if folder.handle == self._window.handle for f in folder.files if thing.words in (f.name, Path(f.name).stem)]
+            risky = not files or any(not f.folder and Path(f.name).suffix.casefold() not in QUIET for f in files)
+        return SAYS + "opening this can run something on your PC." if risky else ""
+
+    def _now(self, thing: Thing) -> tuple[Thing, Thing | None]:
+        """The page may have changed since the last look. Judge what is there now, not what was."""
+        front = self._front()
+        if (front.handle, front.title) != (self._window.handle, self._window.title):
+            self._look(front)
+            same = [t for t in self._things if t.words == thing.words and t.kind == thing.kind]
+            if not same and thing.words:
+                raise ValueError(f"the screen changed. This is what's there now:\n{self._describe()}")
+            thing = min(same, key=lambda t: abs(t.middle[0] - thing.middle[0]) + abs(t.middle[1] - thing.middle[1]), default=thing)
+        return thing, self._desk.at(*thing.middle)
 
     def _pin_down(self, thing: Thing) -> dict:
         return {"target": thing.words, "kind": thing.kind, "at": list(thing.middle), "window": self._window.title}
 
     def prepare_click(self, target: str, how: str = "left", what: str = "") -> tuple[dict, str]:
-        thing = self._find(target)
-        why = self._why(thing) if how != "right" else ""
+        thing, live = self._now(self._find(target))
+        if how == "right":
+            why = SAYS + "a right click pastes, and that can run a command." if self._window.program in COMMANDS else ""
+        else:
+            why = self._why(thing) or (self._why(live) if live else "") or self._opens(thing, how == "double")
         if not why and not thing.words and matters(what):
             why = SAYS + f"“{_short(what, 60)}”."
         return {**self._pin_down(thing), "how": how, **({"what": what} if what else {})}, why
 
     def prepare_type(self, text: str, into: str = "", enter: bool = False) -> tuple[dict, str]:
         if into:
-            thing = self._find(into)
+            thing, _ = self._now(self._find(into))
             return {"text": text, "enter": enter, "into": self._pin_down(thing)}, self._typing(text, enter, thing)
         self._look(self._front())  # the owner may have gone to another window since
         return {"text": text, "enter": enter, "into": {"window": self._window.title}}, self._typing(text, enter, self._desk.focused())
@@ -301,26 +374,44 @@ class Hands:
     def prepare_key(self, keys: str, times: int = 1) -> tuple[dict, str]:
         self._look(self._front())
         names, focused = self._names(keys), self._desk.focused()
-        why = ""
-        if "enter" in names or "return" in names:
-            why = self._typing("", True, focused) or self._why(focused)
+        why, pressed, program = "", {ALIAS.get(n, n) for n in names}, self._window.program
+        if program in COMMANDS and "win" not in pressed and pressed not in ({"ctrl", "c"}, {"alt", "tab"}, {"alt", "f4"}):
+            why = SAYS + "this can run a command on your PC."
+        elif pressed == {"win", "x"} or program in PROGRAMS and (pressed == {"f12"} or {"ctrl", "shift"} < pressed and pressed & set("ijck")):
+            why = SAYS + "this opens a place for commands."
+        elif pressed == {"ctrl", "d"} and program in ("explorer", "outlook", "olk"):
+            why = SAYS + "this can delete something."
+        elif CHATS.search(f"{self._window.title} {program}") and pressed in ({"alt", "s"}, {"ctrl", "enter"}):
+            why = SAYS + "this sends what I typed."
+        elif "enter" in pressed:
+            why = self._typing("", True, focused) or self._why(focused) or self._opens(focused, True)
+            if not why and not (focused and re.fullmatch(r"no|cancel|close|back|dont \w+", _plain(focused.words))):
+                why = self._warning()
         elif "space" in names and focused and focused.kind != "field":
             why = self._why(focused)
         elif {"delete", "del"} & set(names) and not (focused and focused.kind == "field"):
             why = SAYS + "this can delete something."
-        elif self._window.program in COMMANDS and not {"ctrl", "alt", "win"} & set(names):
-            why = SAYS + "this can run a command on your PC."
         return {"keys": "+".join(names), "times": times, "window": self._window.title}, why
 
     def prepare_drag(self, start: str, end: str) -> tuple[dict, str]:
         """"Slide to pay", or a file onto the bin: dragging can matter just as much as pressing."""
-        first, second = self._find(start), self._find(end)
+        first, second = self._now(self._find(start))[0], self._now(self._find(end))[0]
         why = self._why(first) or self._why(second)
         if slide := next((t for t in (first, second) if not why and matters(t.words)), None):  # on a slider the words are often plain text
             why = SAYS + f"“{_short(slide.words, 60)}”."
         elif not why and BIN.search(second.words):
             why = SAYS + "this deletes something."
         return {"start": self._pin_down(first), "end": self._pin_down(second)}, why
+
+    def prepare_open(self, what: str, browser: str = "") -> tuple[dict, str]:
+        name = what
+        if not browser and not ADDRESS.fullmatch(what.strip()):
+            try:
+                name = pick_app(what, self._apps.installed())["Name"]  # "unins" may be "Uninstall 7-Zip"
+            except (ValueError, OSError, RuntimeError):
+                pass
+        why = SAYS + f"“{_short(name, 60)}”." if name != what and matters(name) or not browser and matters(what) else ""
+        return {"what": what, **({"browser": browser} if browser else {})}, why
 
     def prepare_file(self, path: str) -> tuple[dict, str]:
         if os.path.isdir(path):
@@ -337,7 +428,9 @@ class Hands:
     # --- doing ---------------------------------------------------------------------------------------
     def _go(self, title: str) -> None:
         """Bring the right window to the front. The owner may have just typed the PIN in Jarvis's window."""
-        window = self._front(title) if self._window is None or self._window.title != title else self._window
+        window = next((w for w in self._desk.windows() if _parts(w.title) == _parts(title)), None)
+        if window is None:
+            raise ValueError(f"“{title}” isn't there any more, so I did nothing. Look again.")
         self._desk.activate(window)
 
     def _where_now(self, thing: dict) -> tuple[int, int]:
@@ -396,8 +489,37 @@ class Hands:
         self._desk.drag(self._where_now(start), self._where_now(end))
         return self._after("Dragged it.")
 
-    def window(self, title: str, do: str = "front") -> dict:
+    def _close_tab(self, title: str) -> dict | None:
+        """In a browser, "close Slack" means the tab. Closing the window would take all the others with it."""
+        wanted = _plain(title)
+        if wanted in BROWSER_NAMES:
+            return None
+        for window in self._desk.windows():
+            if window.program not in PROGRAMS:
+                if not wanted or wanted in _plain(window.title) or wanted == window.program:
+                    return None
+                continue
+            tabs = self._desk.tabs(window)
+            fits = [t for t in tabs if wanted in _plain(t.words) or len(_plain(t.words)) > 3 and _plain(t.words) in wanted] if wanted else [t for t in tabs if t.note == "selected"]
+            if fits:
+                tab = next((t for t in fits if t.note == "selected"), fits[0])
+                self._desk.activate(window)
+                if tab.note != "selected":
+                    self._desk.click(*tab.middle)
+                    time.sleep(0.2)
+                self._desk.keys(["ctrl", "w"])
+                return self._after(f"Closed the tab “{_short(tab.words, 80)}”. The other tabs are still open.")
+        return None
+
+    def window(self, title: str = "", do: str = "front") -> dict:
+        if re.fullmatch(r"(?:(?:this|the|current|active) )?(?:window|tab|page|one|it)?|this", _plain(title)):
+            title = ""
+        title = re.sub(r"^(?:the|my|that) (?=\S)|(?<=\S) (?:tab|page|window)$", "", title.strip(), flags=re.IGNORECASE)
+        if do == "close" and (closed := self._close_tab(title)):
+            return closed
         window = self._front(title)
+        if do == "close" and window.program in PROGRAMS and _plain(title) not in BROWSER_NAMES and len(tabs := self._desk.tabs(window)) > 1:
+            raise ValueError(f"closing that window would close all its {len(tabs)} tabs. Which one? " + " | ".join(_short(t.words, 50) for t in tabs[:12]))
         screen = {"main screen": "primary", "second screen": "secondary"}.get(do, "")
         self._desk.arrange(window, do, screen)
         return self._after({"close": "Closed", "minimize": "Minimised", "maximize": "Maximised"}.get(do, "Moved" if screen else "Brought up") + f" {_short(window.title, 80)}" + (f" to the {do}." if screen else "."))
@@ -410,6 +532,8 @@ class Hands:
     # --- folders, the way the owner sees them ---------------------------------------------------------------
     def folder(self, path: str = "", sort: str = "") -> dict:
         """The folder in File Explorer, sorted the way it is on the screen, or the way the owner wants it."""
+        if path.strip().strip('"').replace("/", "\\").startswith("\\\\"):
+            raise ValueError("folders on other computers aren't allowed")  # just looking sends that computer your Windows login
         open_now, wanted = self._desk.folders(), path.strip().strip('"').rstrip("\\/")
         front = {w.handle: n for n, w in enumerate(self._desk.windows())}
         fits = [f for f in open_now if not wanted or wanted.casefold() in (f.path.casefold(), f.name.casefold()) or "/" in wanted.replace("\\", "/") and _tail(wanted) == _tail(f.path)]
@@ -441,6 +565,11 @@ class Hands:
         what = what.strip()
         if A_FILE.fullmatch(what):
             raise ValueError("that's a file; pc_file opens it. files_list shows where it is")
+        if "settings" in _plain(what) and (page := next((page for words, page in SETTINGS.items() if re.search(rf"\b(?:{words})", _plain(what))), "")):
+            before = {w.handle: w.title for w in self._desk.windows()}
+            self._desk.start(f"ms-settings:{page}")
+            self._something_new(before)
+            return self._after("Opened that page of Windows Settings.", 5, 0.5)
         if there := self._running(what) if not browser and not ADDRESS.fullmatch(what) else None:
             return there
         if there := self._already(what, browser):
@@ -465,20 +594,21 @@ class Hands:
         self._something_new(before)
         return self._after(note + " Check below what's there, for example whether the owner is already signed in.", 9 if url else 5, 0.9 if url else 0.5)
 
-    def _something_new(self, before: dict[int, str]) -> None:
-        """Wait until a new window or page is in front."""
+    def _something_new(self, before: dict[int, str], name: str = "") -> bool:
+        """Wait until a new window or page is in front. name: what may have been there already."""
         began = time.monotonic()
-        while time.monotonic() - began < 12:
+        while (passed := time.monotonic() - began) < 12:
             windows = self._desk.windows()
-            if windows and before.get(windows[0].handle) != windows[0].title:
-                break
+            if windows and (before.get(windows[0].handle) != windows[0].title or passed > 2 and name and name.casefold() in windows[0].title.casefold()):
+                return True
             time.sleep(0.2)
+        return False
 
     def file(self, path: str) -> dict:
         before = {w.handle: w.title for w in self._desk.windows()}
         self._desk.start(path)
-        self._something_new(before)
-        return self._after(f"Opened {Path(path).name}. Check below that it's there.", 5, 0.5)
+        opened = self._something_new(before, Path(path).stem)
+        return self._after(f"Opened {Path(path).name}. Check below that it's there." if opened else f"Windows is still opening {Path(path).name}. Look again in a few seconds.", 5, 0.5)
 
     def _running(self, what: str) -> dict | None:
         """The window of that app, if it is open."""

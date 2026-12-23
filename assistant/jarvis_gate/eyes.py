@@ -48,6 +48,15 @@ def real_pixels() -> None:
         ctypes.windll.user32.SetProcessDPIAware()
 
 
+def _locked() -> bool:
+    if not WINDOWS:
+        return False
+    desktop = ctypes.windll.user32.OpenInputDesktop(0, False, 0x0100)
+    if desktop:
+        ctypes.windll.user32.CloseDesktop(desktop)
+    return not desktop
+
+
 class ScreenView:
     """What is on one screen."""
     every = 1.0
@@ -174,6 +183,8 @@ class _Look:
                     self._ready.set()
                 except (OSError, RuntimeError):  # the PC is locked, a screen was unplugged, another app took the camera
                     misses += 1
+                    if _locked():
+                        misses = 0  # it goes on where it was once the owner is back
                     if misses * self._view.every > 20:
                         raise
                 self._over.wait(self._view.every)

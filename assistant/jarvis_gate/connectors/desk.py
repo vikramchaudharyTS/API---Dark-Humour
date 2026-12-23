@@ -25,7 +25,7 @@ KINDS = {50000: "button", 50002: "checkbox", 50003: "dropdown", 50004: "field", 
 ALWAYS = {"button", "checkbox", "dropdown", "field", "link", "item", "menu item", "choice", "slider", "spinner", "tab"}  # the others only if they do something
 VK = {"enter": 13, "return": 13, "esc": 27, "escape": 27, "tab": 9, "space": 32, "backspace": 8, "delete": 46, "del": 46, "insert": 45, "home": 36, "end": 35, "pageup": 33, "pagedown": 34,
       "page_up": 33, "page_down": 34, "left": 37, "up": 38, "right": 39, "down": 40, "ctrl": 17, "control": 17, "alt": 18, "shift": 16, "win": 0x5B, "windows": 0x5B, "super": 0x5B, "cmd": 0x5B,
-      "printscreen": 44, "menu": 93, "capslock": 20, "playpause": 0xB3, "nexttrack": 0xB0, "prevtrack": 0xB1, "volumeup": 0xAF, "volumedown": 0xAE, "volumemute": 0xAD,
+      "printscreen": 44, "menu": 93, "capslock": 20, "playpause": 0xB3, "nexttrack": 0xB0, "prevtrack": 0xB1, "volumeup": 0xAF, "volumedown": 0xAE, "volumemute": 0xAD, "mute": 0xAD, "play": 0xB3, "pause": 0xB3, "play/pause": 0xB3,
       "plus": 0xBB, "minus": 0xBD, **{f"f{n}": 111 + n for n in range(1, 25)}}
 EXTENDED = {33, 34, 35, 36, 37, 38, 39, 40, 44, 45, 46, 0x5B, 93, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB3}
 
@@ -285,7 +285,7 @@ class Desk:
             words = " ".join((value(30005) or "").split())
             typed = value(30045) if kind in ("field", "dropdown", "slider", "spinner") else ""
             typed = "(hidden)" if value(30019) and typed else str(typed) if isinstance(typed, (str, int, float)) and typed else ""
-            note = "greyed out" if not value(30010) else "you're typing here" if value(30008) and kind == "field" else "ticked" if value(30086) == 1 and kind == "checkbox" else "selected" if value(30079) is True else ""
+            note = "greyed out" if not value(30010) else "you're typing here" if value(30008) and kind == "field" else "ticked" if value(30086) == 1 and kind == "checkbox" else "on" if value(30086) == 1 and kind == "button" else "selected" if value(30079) is True else ""
             kind = kind if kind in ALWAYS or not does else "button"
             if words or typed or kind == "field":
                 found.append(Thing(kind, words[:300], (left, top, left + wide, top + high), " ".join(typed.split())[:300], note))

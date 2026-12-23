@@ -9,6 +9,7 @@ import csv
 import json
 import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -81,6 +82,14 @@ def sandbox_profile(config) -> str:
 def powershell(command: str) -> list[str]:
     script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command
     return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()]
+
+
+def _memory() -> str:
+    class Memory(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32), *((name, ctypes.c_uint64) for name in ("total", "free", "total_page", "free_page", "total_virtual", "free_virtual", "extended"))]
+    now = Memory(length=ctypes.sizeof(Memory))
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now))
+    return f"Memory: {(now.total - now.free) / 2**30:.1f} of {now.total / 2**30:.1f} GB in use"
 
 
 def _start_menu() -> list[dict]:
@@ -213,6 +222,22 @@ class Computer:
     def _running(self) -> set[str]:
         """Lowercased names of the programs running right now, so "already open" is a fact, not a guess."""
         return {row[0].casefold().removesuffix(".exe") for row in csv.reader(_capture(["tasklist", "/fo", "csv", "/nh"]).splitlines()) if row}
+
+    def status(self) -> str:
+        lines = [_memory()] if WINDOWS else []
+        for drive in os.listdrives() if WINDOWS else ["/"]:
+            try:
+                disk = shutil.disk_usage(drive)
+                lines.append(f"Disk {drive.rstrip(chr(92))} {disk.free / 1e9:.0f} GB free of {disk.total / 1e9:.0f} GB")
+            except OSError:  # an empty card reader
+                continue
+        used: dict[str, int] = {}
+        for row in csv.reader(_capture(["tasklist", "/fo", "csv", "/nh"]).splitlines()) if WINDOWS else ():
+            if len(row) > 4:  # the last one is like "123,456 K", with whatever this country puts between the thousands
+                name = row[0].removesuffix(".exe")
+                used[name] = used.get(name, 0) + int("".join(c for c in row[4] if c.isdigit()) or 0)
+        most = sorted(used.items(), key=lambda pair: -pair[1])[:12]
+        return "\n".join([*lines, *(["Using the most memory:"] if most else []), *(f"{name}: {size / 1e6:.1f} GB" if size > 1e6 else f"{name}: {size / 1e3:.0f} MB" for name, size in most)])
 
     def _monitors(self) -> list[dict]:
         return monitors()

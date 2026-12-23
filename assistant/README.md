@@ -53,8 +53,11 @@ The cross only hides the window. The icon near the clock (maybe behind the ^ arr
 | "Turn on the webcam", "how's my outfit?" | The same, through the webcam |
 | "Open Netflix in Chrome, pick my profile and resume Friends" | He opens it, looks what's there, clicks, and goes on until it plays. If it's already open in a tab, he goes to that tab |
 | "What's the latest thing I downloaded?", "sort this folder, newest first" | He looks in the folder, or in the File Explorer window you have open, in the order you see it |
+| "Open that PDF", "what does it say?" | He opens it on the screen, or reads it himself: PDF, Word, Excel, PowerPoint, pictures and text |
+| "Put the PDFs in one folder", "throw away the old installers" | He shows you the full list of files first. Your PIN approves the whole list once. What he throws away goes to a dated folder you can get it back from |
+| "Close the Slack tab", "open the Bluetooth settings", "what's using my memory?" | He closes only that tab, opens that page of Windows Settings, and tells you which programs use the most |
 
-The first time he uses the PC he asks for your PIN once, and you choose for how long (up to 8 hours). Paying, ordering, sending, posting, deleting, installing and commands still ask every time, by the real name of the button under the mouse. Turn it all off with `[screen]` and `[camera]` in `gate.toml`.
+The first time he uses the PC he asks for your PIN once, and you choose for how long (up to 8 hours). Paying, ordering, sending, posting, deleting, installing and commands still ask every time, by the real name of the button under the mouse. So does everything that could start a program or run a command: the start menu, a terminal, an installer, a security setting. It can't recognise every button in every language, so keep an eye on him the first few times on a page about money. Turn it all off with `[screen]` and `[camera]` in `gate.toml`.
 
 What he can't do: see a film in a protected player (Windows gives him a black picture there; the buttons work), or control programs that run as administrator.
 

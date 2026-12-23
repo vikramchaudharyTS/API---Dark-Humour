@@ -114,7 +114,7 @@ def test_hourly_limit_holds_even_with_permission(gate, ask, settle, telegram):
     assert len(telegram.sent) == RULES["telegram.send"].hourly_cap and results[-1] == "denied"
 
 
-@pytest.mark.parametrize("action,args", [("shell.run", {"command": "true"}), ("mac.applescript", {"script": "beep"}), ("files.trash", {"path": "x"})])
+@pytest.mark.parametrize("action,args", [("shell.run", {"command": "true"}), ("mac.applescript", {"script": "beep"}), ("files.trash", {"paths": ["x"]})])
 def test_dangerous_actions_can_never_get_standing_permission(gate, ask, action, args):
     gate.handlers.setdefault(action, lambda **args: "done")  # AppleScript is only switched on on a Mac
     with pytest.raises(Refused, match="every time"):
@@ -126,7 +126,7 @@ def test_everything_that_sends_publishes_or_controls_asks():
     assert free == {
         "telegram.unread", "telegram.find_chat", "telegram.read", "youtube.channel", "youtube.videos", "youtube.analytics",
         "video.probe", "video.transcribe", "video.improve", "video.make_shorts", "files.list", "files.read", "files.image", "files.write",
-        "mac.list_shortcuts", "web.search", "web.weather", "web.fetch", "owner.notify", "eyes.stop",
+        "computer.status", "mac.list_shortcuts", "web.search", "web.weather", "web.fetch", "owner.notify", "eyes.stop",
     }
 
 
@@ -205,7 +205,7 @@ def test_workspace_is_free_elsewhere_asks_keys_are_refused(gate, ask, home):
     for path in ("~/.ssh/id_rsa", "~/.SSH/id_rsa", "../.ssh/id_rsa", str(gate.config.data_dir / "gate.toml"), str(gate.config.code_dir / "jarvis_gate/policy.py"), "~/work/.env"):
         assert gate.request("files.read", {"path": path}, wait=0)["status"] == "denied", path
         assert gate.request("files.write", {"path": path, "text": "x"}, wait=0)["status"] == "denied", path
-    assert gate.request("files.trash", {"path": "~"}, wait=0)["status"] == "denied"
+    assert gate.request("files.trash", {"paths": ["~"]}, wait=0)["status"] == "denied"
 
 
 def test_symlink_out_of_the_workspace(gate, home):
@@ -217,11 +217,43 @@ def test_symlink_out_of_the_workspace(gate, home):
 
 def test_trash_keeps_the_file(gate, ask, settle, home):
     (home / "work/old.txt").write_text("keep me")
-    request_id = ask("files.trash", path="old.txt")
+    request_id = ask("files.trash", paths=["old.txt"])
     approve(gate, request_id)
     settle(request_id)
     assert not (home / "work/old.txt").exists()
-    assert next((home / "work/.trash").iterdir()).read_text() == "keep me"
+    assert next((home / "work/.trash").glob("*/old.txt")).read_text() == "keep me"
+
+
+def test_sorting_into_folders_shows_every_file(gate, ask, settle, home):
+    for name in ("a.pdf", "b [1].PDF" if os.name == "nt" else "b [1].pdf", "c.png", ".hidden.pdf"):
+        (home / "work" / name).write_text(name)
+    waiting = ask("files.move", moves=[{"from": "*.pdf", "to": "PDFs/"}, {"from": "c.png", "to": "Pictures"}])
+    shown = next(p for p in gate.pending() if p["id"] == waiting)["preview"]
+    assert "a.pdf" in shown and "b [1]" in shown and "c.png" in shown and ".hidden" not in shown and "Move 3 " in shown
+    approve(gate, waiting)
+    assert settle(waiting)["output"].startswith("Moved 3 of 3") and (home / "work/PDFs/a.pdf").read_text() == "a.pdf" and (home / "work/Pictures/c.png").exists()
+    waiting = ask("files.trash", paths=["PDFs/*.pdf"])
+    approve(gate, waiting)
+    assert settle(waiting)["output"].startswith("Moved 2 of 2") and not list((home / "work/PDFs").iterdir())
+    assert "no file fits" in str(gate.request("files.trash", {"paths": ["*.xyz"]}, wait=0))
+    assert gate.request("files.trash", {"paths": ["~/*"]}, wait=0)["status"] in ("denied", "failed")
+
+
+def test_a_name_without_its_folder(gate, home):
+    (home / "Movies/chart 7505f.txt").write_text("21,540")
+    (home / "Movies/~$chart 7505f.txt").write_text("lock")
+    (home / "Movies/film.mp4.part").write_text("x")
+    for name in ("chart 7505f.txt", "chart 7505f", "chart_7505f.txt"):
+        assert gate.request("files.read", {"path": name}, wait=0)["output"] == "21,540", name
+    listed = str(gate.request("files.list", {"path": "Movies"}, wait=0)["output"])
+    assert "chart 7505f.txt" in listed and "Still downloading: film.mp4.part" in listed
+
+
+def test_a_desktop_kept_in_onedrive(gate, home):
+    (home / "OneDrive/Desktop").mkdir(parents=True)
+    (home / "OneDrive/Desktop/note.txt").write_text("hi")
+    gate.config.readable_roots.append(home / "Desktop")
+    assert gate.request("files.read", {"path": "~/Desktop/note.txt"}, wait=0)["output"] == "hi"
 
 
 # --- web, stop, expiry, log -----------------------------------------------------------------
