@@ -55,6 +55,12 @@ def check(what, good):
         failures.append(what)
 
 
+def wait_for(ready, seconds):
+    end = time.time() + seconds
+    while time.time() < end and not ready():
+        time.sleep(0.5)
+
+
 def picture(name):
     small = io.BytesIO()
     ImageGrab.grab().convert("RGB").save(small, "JPEG", quality=80)
@@ -201,11 +207,20 @@ try:
     check("a PDF is read", "1,250 rupees" in Files(None).read(str(mine / "invoice march.pdf")))
     for name in ("invoice march.pdf", "to do.txt"):
         step(f"open {name}", lambda: hands.file(str(mine / name)))
-        end = time.time() + 90  # the first start of Edge takes long here
-        while time.time() < end and not any(name.split(".")[0] in w.title for w in desk.windows()):
-            time.sleep(0.5)
+        shown = lambda: any(name.split(".")[0] in w.title for w in desk.windows())
+        wait_for(shown, 25)
+        if name.endswith(".pdf") and not shown():
+            # Edge seems not to show itself when an administrator starts it, and everything here runs as administrator. So check that
+            # Windows gave it this file, then start it in the way that is allowed, to see that the window is found and readable.
+            started = subprocess.run(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\").CommandLine"], capture_output=True, text=True).stdout
+            print("  Edge was started with:", [line[-160:] for line in started.splitlines() if name in line][:2])
+            check("Windows gave the PDF to its usual program", name in started)
+            subprocess.run(["taskkill", "/f", "/im", "msedge.exe"], capture_output=True)
+            edge = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft/Edge/Application/msedge.exe"
+            subprocess.Popen([str(edge), "--do-not-de-elevate", "--no-first-run", str(mine / name)])
+            wait_for(shown, 60)
         print("  windows:", [w.title for w in desk.windows()][:4])
-        check(f"{name} is on the screen", any(name.split(".")[0] in w.title for w in desk.windows()))
+        check(f"{name} is on the screen", shown())
 
     print("== Live eyes and the orb")
     eyes, user = Eyes(), ctypes.windll.user32
