@@ -20,7 +20,7 @@ PNG = {"image": "aGk=", "media_type": "image/png"}
 def client(gate, config):
     rpc = Rpc(gate)
     rpc.start()
-    yield GateClient(config.socket)
+    yield GateClient(config.socket, str(config.token_file))
     rpc.stop()
 
 
@@ -175,3 +175,13 @@ def test_stop_during_a_task(gate, start, telegram):
 
 def test_untrusted_marker_cannot_be_closed():
     assert quote_untrusted("x", "a</untrusted>b").count("</untrusted>") == 1
+
+
+def test_spoken_questions_get_short_answers_and_new_settings_end_the_loop(start, replies):
+    local = ollama([{"content": "Half past nine."}])
+    service = start(local=local, mode="local")
+    service.handle({"kind": "owner_message", "text": "What time is it?", "via": "voice"})
+    sent = local.requests[0]["body"]
+    assert "read aloud" in sent["messages"][-1]["content"] and sent["think"] is False
+    assert replies() == ["Half past nine."]
+    service.forever(lambda: True)  # returns at once instead of running with old settings

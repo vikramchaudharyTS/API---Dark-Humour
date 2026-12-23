@@ -80,10 +80,12 @@ icacls "$root\app\jarvis_gate\policy.py" /reset | Out-Null
 "== Update and uninstall"
 $again = Start-Process -Wait -PassThru $Setup -ArgumentList "/S"
 Check "installing over a running copy works" ($again.ExitCode -eq 0)
+Check "the old copy was stopped" ((Get-ScheduledTask "owner").State -ne "Running")
 Check "settings survived" (Test-Path "C:\ProgramData\Jarvis\brain\brain.toml")
 Copy-Item "$root\uninstall.exe" "$env:TEMP\u.exe"
 Start-Process -Wait "$env:TEMP\u.exe" -ArgumentList "/S", "_?=$root"
-Check "the program is gone" (-not (Test-Path "$root\python"))
+Check "the program is gone" (-not (Test-Path $root))
+Get-ChildItem $root -Recurse -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { "  left: $($_.FullName)" }
 Check "the task is gone" (-not (Get-ScheduledTask -TaskPath "\Jarvis\" -ErrorAction SilentlyContinue))
 "$failures failed"
 exit $failures

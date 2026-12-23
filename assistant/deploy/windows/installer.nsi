@@ -37,7 +37,8 @@ FunctionEnd
 !macro STOP
   nsExec::Exec 'schtasks /End /TN "Jarvis\Brain"'
   Pop $0
-  nsExec::Exec `powershell -NoProfile -Command "Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\python\*' } | Stop-Process -Force"`
+  ; Sysnative: the 64-bit PowerShell. The 32-bit one can't see where 64-bit programs are running from.
+  nsExec::Exec `"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\python\*' } | Stop-Process -Force"`
   Pop $0
   Sleep 1500
 !macroend
@@ -67,6 +68,11 @@ Section
   !insertmacro STOP
   RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\app"
+  ${If} ${FileExists} "$INSTDIR\python\python.exe"
+    MessageBox MB_ICONSTOP "Jarvis is still running. Restart the PC and run this installer again." /SD IDOK
+    SetErrorLevel 1
+    Abort "Not installed."
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File /r "${FILES}\*"
   !insertmacro STEP "Preparing Python" '${PY} -m ensurepip'

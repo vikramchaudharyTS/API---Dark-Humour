@@ -91,6 +91,9 @@ class Ears:
             self._on_nothing()
 
 
+BLOCKED = "The microphone is switched off or blocked" + (". Look at Settings > Privacy & security > Microphone" if os.name == "nt" else "")
+
+
 class Microphone:
     """Sound from the default microphone. Finds it again after a headset is unplugged or the PC wakes up."""
 
@@ -118,7 +121,8 @@ class Microphone:
             try:
                 with sounddevice.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=BLOCK, callback=self._store):
                     self._on_state("")
-                    silent_since = time.monotonic()
+                    silent_since = sound_at = time.monotonic()
+                    told = False
                     while time.monotonic() - silent_since < 5:
                         try:
                             block = self._blocks.get(timeout=1)
@@ -127,6 +131,14 @@ class Microphone:
                                 silent_since = time.monotonic()
                             continue
                         silent_since = time.monotonic()
+                        if block.any():
+                            sound_at = silent_since
+                            if told:
+                                told = False
+                                self._on_state("")
+                        elif silent_since - sound_at > 10 and not told:  # a real microphone is never perfectly silent
+                            told = True
+                            self._on_state(BLOCKED)
                         yield block
             except Exception as err:
                 self._on_state(f"No microphone: {err}")
