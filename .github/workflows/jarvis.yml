@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 20}
+        with: {fetch-depth: 50}
       - uses: actions/setup-python@v5
         with: {python-version: "3.13"}
       - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a  # a virtual sound card
@@ -46,6 +46,19 @@ jobs:
       - run: python -X utf8 -u tests/windows/live.py
       - run: python -X utf8 -u tests/windows/app.py
         if: always()
+  installed-windows:
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 50}
+      - uses: actions/download-artifact@v4
+        with: {name: JarvisSetup, path: assistant/dist}
+      - run: |
+          Start-Process -Wait dist\JarvisSetup.exe -ArgumentList "/S"
+          & "C:\Program Files\Jarvis\python\python.exe" -I -X utf8 -u tests\windows\app.py --installed
+        shell: pwsh
   lock-windows:
     needs: installer
     runs-on: windows-latest

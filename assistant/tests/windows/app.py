@@ -1,4 +1,5 @@
-"""Starts the real app the way the Start menu does (in test mode), and takes pictures of the screen."""
+"""Starts the real app the way the Start menu does (in test mode), and takes pictures of the screen.
+With --installed it is the copy in Program Files, with the Python that comes with it."""
 
 import base64
 import ctypes
@@ -15,8 +16,10 @@ from pathlib import Path
 
 from PIL import ImageGrab
 
-code = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(code))
+code, installed = Path(__file__).resolve().parents[2], Path(r"C:\Program Files\Jarvis")
+if "--installed" not in sys.argv:
+    installed = None
+sys.path.insert(0, str(installed / "app" if installed else code))
 user, failures = ctypes.windll.user32, []
 
 
@@ -71,8 +74,8 @@ def start(pin="", greeted=False):
         Pin(store).set(pin)
         store.set("greeted", "2" if greeted else "")
     env = {**os.environ, "LOCALAPPDATA": str(work), "ProgramData": str(work)}
-    command = [str(Path(sys.executable).with_name("pythonw.exe")), "-X", "utf8", "-m", "jarvis_windows", "--demo"]
-    return subprocess.Popen(command, cwd=code, env=env), command, env, work / "JarvisGate/jarvis.log"
+    command = [str(Path(sys.executable).with_name("pythonw.exe")), *(["-I"] if installed else []), "-X", "utf8", "-m", "jarvis_windows", "--demo"]
+    return subprocess.Popen(command, cwd=work if installed else code, env=env), command, env, work / "JarvisGate/jarvis.log"
 
 
 def until(what, seconds):
@@ -106,7 +109,7 @@ handle = user.FindWindowW(None, "Jarvis")
 user.PostMessageW(ctypes.c_void_p(handle), 0x10, 0, 0)  # the cross
 check("the cross hides the window", until(lambda: "Jarvis" not in windows(), 10))
 check("and Jarvis keeps running", app.poll() is None)
-second = subprocess.Popen(command, cwd=code, env=env)  # the Start menu again
+second = subprocess.Popen(command, cwd=None if installed else code, env=env)  # the Start menu again
 second.wait(60)
 check("starting it again shows the window", until(lambda: "Jarvis" in windows(), 15) and second.returncode == 0)
 show(log)
