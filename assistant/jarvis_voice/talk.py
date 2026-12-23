@@ -58,6 +58,7 @@ class Talk:
         self._scores: deque = deque(maxlen=6)
         self._time = self._active = self._ended = 0.0
         self._last_sound, self._number, self._again = None, 0, False
+        self._skipped, self._deciding = False, threading.Lock()
         self._jobs: queue.Queue = queue.Queue()
         threading.Thread(target=self._understand, daemon=True, name="understanding").start()
 
@@ -141,11 +142,15 @@ class Talk:
             self._quiet += 1
         if self._talked < 3:  # the end of "Jarvis" itself, a cough or a click
             if self._quiet > (0.9 * SECOND if self._named else 0.5 * SECOND):
-                named, over, self._recording = self._named, self._over, None
+                with self._deciding:
+                    lost = self._again and self._skipped
+                    self._recording = self._recording if lost else None
                 self._active = self._time
-                if over:
+                if lost:  # that was hardly anything, but what you said before it still counts
+                    self._pass_on()
+                elif self._over:
                     self.mouth.player.paused = False
-                if named:
+                elif self._named:
                     self._speech.reset()
                     self._on_called()
             return
@@ -153,19 +158,29 @@ class Talk:
         if not done and self._turn and self._quiet in (3, 8, 14):
             done = self._turn(np.concatenate(self._recording)) > 0.5
         if done:
-            sound, self._recording = np.concatenate(self._recording), None
-            self._last_sound, self._ended, self._active = sound, self._time, self._time
-            self.expecting = True
+            self._pass_on()
+
+    def _pass_on(self) -> None:
+        with self._deciding:
+            self._last_sound, self._recording = np.concatenate(self._recording), None
+            self._ended = self._active = self._time
+            self.expecting, self._skipped = True, False
             self._number += 1
-            self._speech.reset()
-            self._jobs.put((self._number, sound, self._named, self._over, self._again, self._expected))
+        self._speech.reset()
+        self._jobs.put((self._number, self._last_sound, self._named, self._over, self._again, self._expected))
+
+    def _superseded(self, number: int) -> bool:
+        """You went on talking, so a longer version of this is on its way."""
+        with self._deciding:
+            self._skipped = self._again and (self._recording is not None or number != self._number)
+            return self._skipped
 
     def _goes_on(self, number: int) -> bool:
         """You seem to be looking for a word: a little more patience than usual."""
-        began, more = time.monotonic(), lambda: self._recording is not None or number != self._number
-        while not more() and self._time - self._ended < 1.6 and time.monotonic() - began < 3:
+        began = time.monotonic()
+        while self._recording is None and number == self._number and self._time - self._ended < 1.6 and time.monotonic() - began < 3:
             time.sleep(0.02)
-        return more() and self._again
+        return self._superseded(number)
 
     # --- in its own thread, because it takes a moment --------------------------------------------
     def _understand(self) -> None:
@@ -173,8 +188,8 @@ class Talk:
             number, sound, named, over, again, expected = self._jobs.get()
             try:
                 text = without_wake_word(self._transcribe(sound))
-                if self._again and (self._recording is not None or number != self._number):
-                    continue  # you went on talking, so a longer version is on its way
+                if self._superseded(number):
+                    continue
                 if UNFINISHED.fullmatch(text) and self._goes_on(number):
                     continue
                 words = _words(text)

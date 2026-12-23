@@ -68,6 +68,7 @@ class Player:
     def __init__(self):
         self._lock, self._queue, self._raise = threading.Lock(), deque(), Upsampler()
         self._volume, self._ducked, self.paused = 1.0, 0, False
+        self._over = 0
         self.now, self.heard = "", []  # the sentence being played, and those before it in this answer
         self._chime = np.zeros(0, np.float32)
         self.level, self.total = 0.0, 0.0  # loudness 0 to 1, and seconds of voice played since the start
@@ -122,11 +123,15 @@ class Player:
                             self.heard.append(self.now)
                         self.now = item
                         continue
+                    self._over = 0
                     part = item[:TICK - filled]
                     out[filled:filled + len(part)] = part
                     filled += len(part)
                     if len(part) < len(item):
                         self._queue.appendleft(item[len(part):])
+                self._over += not self._queue
+                if self._over == 40 and self.now:  # nothing new for 0.4 s: that was the end of it
+                    self.heard, self.now = [*self.heard, self.now], ""
         if self._volume != target:  # glide, or it clicks
             step = float(np.clip(target - self._volume, -0.25, 0.1))
             out *= np.linspace(self._volume, self._volume + step, TICK, dtype=np.float32)

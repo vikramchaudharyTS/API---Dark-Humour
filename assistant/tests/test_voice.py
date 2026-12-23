@@ -64,9 +64,11 @@ def talk():
             made.hear(block)
             for _ in range(8):
                 player.frame()
+            time.sleep(made.pace)
             while not made._jobs.empty() or made.expecting and not happened[-1:] and not made._recording:
                 time.sleep(0.001)
         time.sleep(0.05)
+    made.pace = 0  # seconds of real time per block, where the understanding has to keep up
     made.play, made.heard, made.happened, made.words = play, heard, happened, words
     return made
 
@@ -142,11 +144,28 @@ def test_looking_for_a_word_is_not_the_end(talk, say, busy):
     talk._turn = lambda sound: 0.9  # sure that you're finished, every time
     talk._transcribe = lambda sound: talk.heard.append(len(sound) / RATE) or ("Send a message to" if len(talk.heard) == 1 else "Send a message to my brother.")
     talk.happened.append("start")
+    talk.pace = 0.008
     talk.start()
     if busy:
         speak(talk, "This is a very long answer. " * 20)
     talk.play([*say("Please send a message to", after=0.9), *say("my brother in London.", before=0.1, after=1)])
     assert talk.happened == ["start", ("Send a message to my brother.", True)] and talk.heard[1] > talk.heard[0] + 1
+
+
+def test_a_small_noise_after_a_question_does_not_lose_it(talk, say):
+    """The longer version replaces the first one, so it has to arrive even if it hardly has any more words."""
+    talk._turn, talk.pace = lambda sound: 0.9, 0.005
+    talk._transcribe = lambda sound: time.sleep(0.15) or "That's all."  # still working on it when the noise comes
+    talk.start()
+    talk.happened.append("start")
+    talk.play(say("That is all for today, thank you.", after=0.5))
+    talk._recording, talk._again = [talk._last_sound], True  # it starts again ...
+    talk._named, talk._over, talk._talked, talk._quiet = False, False, 2, 0
+    talk._superseded(talk._number)
+    talk.happened[1:] = []
+    talk.play(say("", after=2))  # ... but nothing follows
+    time.sleep(0.3)
+    assert talk.happened == ["start", ("That's all.", True)]
 
 
 def test_an_unfinished_question_is_answered_in_the_end(talk, say):

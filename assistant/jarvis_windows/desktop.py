@@ -214,6 +214,7 @@ class Desktop:
         self._waiting = False
         if STOP_ALL.fullmatch(words):
             self.gate.stop("voice")
+            self.talk.answered() if self.talk else None
             self.say("Stopped. Nothing runs until you type your PIN.")
         elif HUSH.fullmatch(words):
             self.talk.answered() if self.talk else None
@@ -335,7 +336,8 @@ class Desktop:
         """The brain is a separate program. If it is gone, say so instead of thinking forever."""
         seen = self.gate.brain_seen
         since = time.monotonic() - max(self._last_talk, seen)
-        if self._waiting and since > (90 if seen else 30) and self.gate.unread():
+        patience = 400 if seen else 30  # a slow PC can need minutes to load the model
+        if self._waiting and since > patience and self.gate.unread():
             self._waiting = False
             if self.talk:
                 self.talk.answered()
