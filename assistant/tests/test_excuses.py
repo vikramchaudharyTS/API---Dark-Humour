@@ -90,3 +90,31 @@ def test_facts_are_looked_up(question):
 ])
 def test_normal_answers_are_left_alone(sentence):
     assert not excuse(sentence) and not promise(sentence)
+
+
+@pytest.mark.parametrize("question", "when did Red Bull start|where is Red Bull based|what is the capital of Australia|is Netflix down|when is Diwali|how tall is the Eiffel Tower|how many employees does Apple have|what do you know about Red Bull|"
+                         "give me some interesting story on Red Bull|What's new with OpenAI|what are the best laptops this year|what's Nvidia trading at|tell me about my favourite company Red Bull".split("|"))
+def test_more_facts_are_looked_up(question):
+    assert look_up(question)
+
+
+@pytest.mark.parametrize("sentence", "Please click on your profile.|You should click on your profile.|You'll want to click the profile.|You can open it by clicking the icon.|Can you click on your profile for me?|Could you send me a picture of the screen?|"
+                         "What do you see on the screen?|I'm not capable of clicking.|It's not possible for me to open apps.|My knowledge only goes up to 2023.|I can't directly access real-time data.|I'm just a language model, so no clicking for me.".split("|"))
+def test_more_excuses_are_caught(sentence):
+    assert excuse(sentence)
+
+
+@pytest.mark.parametrize("sentence", ["I can't help with that.", "I won't do that.", "That's not something I can do.", "I can't open it because the file is damaged.", "I can't access that folder; Windows says permission denied."])
+def test_a_real_no_stays_a_no(sentence):
+    """He is only pushed to use his hands and eyes, never to do what he refuses."""
+    assert not excuse(sentence)
+
+
+@pytest.mark.parametrize("sentence", "I'll find you a better joke next time.|I just started liking that show.|I'm sorting my thoughts.|I'm looking for a joke that lands.|I'll look after you.|I'm pulling your leg.|I'd buy it right away.|One moment you're up, the next you're down.|I'm sold on it.".split("|"))
+def test_a_way_of_speaking_isnt_a_promise(sentence):
+    assert not promise(sentence)
+
+
+@pytest.mark.parametrize("sentence", "On it.|Right away.|One moment.|I'm on it.|I'll open Netflix now.|I'm looking for the file.|I've opened Chrome.|Let me check that.|I'm searching the web.|Give me a second.|I'll find it.|I'm sorting your downloads.".split("|"))
+def test_a_promise_is_a_promise(sentence):
+    assert promise(sentence)
