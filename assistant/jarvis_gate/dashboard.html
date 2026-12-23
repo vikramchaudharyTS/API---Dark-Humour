@@ -21,7 +21,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 #state b{color:var(--ink);font-weight:600;margin-right:10px}
 .round{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;transition:background .2s,color .2s}
 .round:hover{background:var(--glass)}
-.quiet{height:40px;padding:0 16px;border-radius:20px;color:var(--soft);font-size:14px;transition:background .2s,color .2s}
+.quiet{flex:none;white-space:nowrap;height:40px;padding:0 16px;border-radius:20px;color:var(--soft);font-size:14px;transition:background .2s,color .2s}
 .quiet:hover{background:var(--red);color:#fff}
 #words{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(112px + env(safe-area-inset-bottom,0px));width:min(760px,calc(100vw - 48px));text-align:center;z-index:2;display:flex;flex-direction:column;gap:12px;pointer-events:none;transition:opacity .4s}
 #you:empty{display:none}
@@ -78,7 +78,7 @@ body:not(.gated) #gate{display:none}
 .msg.notification{border-radius:18px;background:#ff8a3c26;padding:10px 14px}
 .msg.activity{color:var(--soft);font-size:13.5px}
 .page h3{font-size:15px;font-weight:600;margin-top:12px}
-.line{display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:15px;min-height:44px}
+.line{display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:15px;min-height:44px;padding:5px 0}
 .line small{display:block;color:var(--soft);font-size:13.5px}
 .event{display:grid;grid-template-columns:62px 1fr;gap:10px;font-size:14px;overflow-wrap:anywhere}
 .event time{color:var(--soft)}
@@ -252,7 +252,7 @@ async function poll(){
     $('grants').replaceChildren(...s.grants.map(g=>{const r=make('div','line'),b=make('button','quiet','Remove');b.onclick=async()=>{await call('/api/revoke',{id:g.id});poll()};const t=make('span','',g.label);t.append(make('small','',`Until ${new Date(g.expires*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'})}, used ${g.uses} times`));r.append(t,b);return r}));
     $('audit').replaceChildren(...s.audit.map(auditRow));
     settings(s);eyes(s.eyes);ready(s.parts||[]);
-    const b=s.brain;$('brain').hidden=!b;if(b)$('brain').firstElementChild.textContent=`Brain: ${b.name} on ${b.card||'the processor (no graphics card found)'}${b.speed?`, about ${Math.round(b.speed)} words a second`:''}`;
+    const b=s.brain;$('brain').hidden=!b;if(b)$('brain').firstElementChild.textContent=`Brain: ${b.name} on ${b.card||'the processor (no graphics card found)'}${b.speed?`, about ${Math.round(b.speed*.75)} words a second`:''}`;
     if(!s.talk)$('status').textContent=(s.demo?'Demo accounts. ':'')+(s.status.join('. ')||'Type below');
     document.title=s.pending.length?'Jarvis needs you':'Jarvis';
   }catch(e){if(e.message)$('status').textContent='Not running'}

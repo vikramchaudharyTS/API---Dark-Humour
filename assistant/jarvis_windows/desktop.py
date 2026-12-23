@@ -111,7 +111,7 @@ class Desktop:
         """What the owner can copy when something doesn't work. Nothing they said is in it."""
         folder, lines = self.cfg.data_dir, [f"Jarvis on {platform.platform()}, {os.cpu_count()} cores"]
         if self.model:
-            lines.append(f"Brain: {self.model.name}, {self.model.card or 'no graphics card found'}, {self.model.speed} words a second, {'ready' if self.model.ready.is_set() else 'not ready'}")
+            lines.append(f"Brain: {self.model.name}, {self.model.card or 'no graphics card found'}, {self.model.speed} tokens a second, {'ready' if self.model.ready.is_set() else 'not ready'}")
         lines += [f"{step.name}: {'ready' if step.ready else step.doing or 'waiting'} {step.problem}".rstrip() for step in self.steps]
         lines.append(f"Screens and PC control: {'on' if self.cfg.screen_enabled else 'off'}. Webcam: {'on' if self.cfg.camera_enabled else 'off'}.")
         for file, only in ((folder / "jarvis.log", ""), (folder / "model" / "brain-engine.log", r"error|fail|memory|device|Vulkan|per second|offload|model size")):
