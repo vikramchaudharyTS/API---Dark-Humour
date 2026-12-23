@@ -102,9 +102,8 @@ class Dashboard:
         if path == "/api/chat":
             text = str(body["text"]).strip()[:20_000]
             if text:
-                if self.on_typed:
-                    self.on_typed()
-                gate.owner_said(text, "dashboard")
+                if not (self.on_typed and self.on_typed(text)):
+                    gate.owner_said(text, "dashboard")
             return {"message": ""}
         if path == "/api/decide":
             return {"message": gate.decide(str(body["id"]), body["approve"] is True, "dashboard", str(body.get("pin", "")), int(body.get("grant_minutes", 0)))}
@@ -130,14 +129,14 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:
         pass
 
-    def _reply(self, status: int, body: dict | bytes, cookie: str = "") -> None:
+    def _reply(self, status: int, body: dict | bytes, cookie: str = "", kind: str = "text/html; charset=utf-8") -> None:
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8" if isinstance(body, bytes) else "application/json")
+        self.send_header("Content-Type", kind if isinstance(body, bytes) else "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
         if cookie:
             self.send_header("Set-Cookie", f"jarvis={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={self.panel.session_hours * 3600}")
         self.end_headers()
@@ -164,12 +163,15 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/":
             return self._reply(200, PAGE.read_bytes())
-        if url.path not in ("/api/state", "/api/live"):
+        if url.path not in ("/api/state", "/api/live", "/api/eyes.jpg"):
             return self._reply(404, {"error": "not found"})
         if not self.panel.signed_in(self._token()):
             return self._reply(401, {"error": "sign in", "setup": not self.panel.gate.pin.is_set()})
         if url.path == "/api/live":
             return self._live()
+        if url.path == "/api/eyes.jpg":
+            picture = self.panel.gate.eyes and self.panel.gate.eyes.preview()
+            return self._reply(200, picture, kind="image/jpeg") if picture else self._reply(404, {"error": "not watching"})
         since = parse_qs(url.query).get("since", ["0"])[0]
         self._reply(200, self.panel.state(int(since) if since.isdigit() else 0))
 

@@ -5,7 +5,7 @@
 [gate]
 mode = "locked"                   # the gate refuses to start if the lock would not hold
 workspace = "~/JarvisWorkspace"   # Jarvis can read and write here freely
-readable_folders = ["~/Videos"]   # Jarvis can read here, never write
+readable_folders = ["~/Videos", "~/Downloads"]   # Jarvis can read here, never write
 always_ask = []                   # e.g. ["files.read", "telegram.send"]
 approval_minutes = 60             # how long a request waits for you
 dashboard_port = 8765
@@ -24,14 +24,14 @@ api_hash = ""
 enabled = false
 audited = false                   # true once Google has approved your API project; until then uploads stay locked private
 
-[screen]                          # let Jarvis use the mouse, keyboard and see the screen (he asks the first time)
+[screen]                          # let Jarvis watch your screens live, and use the mouse and keyboard (he asks first)
 enabled = true
 
 [phone]                           # Android with USB debugging on
 enabled = false
 serial = ""                       # only needed with several devices (adb devices)
 
-[camera]                          # let Jarvis take a still photo through the webcam (he asks every time)
+[camera]                          # let Jarvis watch through the webcam live (he asks first)
 enabled = true
 
 [video]

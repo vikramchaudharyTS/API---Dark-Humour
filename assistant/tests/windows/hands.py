@@ -1,0 +1,194 @@
+"""Jarvis's hands and eyes on a real Windows desktop: a real Chrome, a pretend Netflix, Notepad, and the orb in the corner. No language model."""
+
+import base64
+import ctypes
+import http.server
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from PIL import ImageGrab  # noqa: E402
+
+from jarvis_gate.config import Config  # noqa: E402
+from jarvis_gate.connectors.computer import Computer  # noqa: E402
+from jarvis_gate.connectors.desk import Desk  # noqa: E402
+from jarvis_gate.connectors.hands import Hands  # noqa: E402
+from jarvis_gate.eyes import Eyes, monitors  # noqa: E402
+from jarvis_windows.corner import Corner  # noqa: E402
+
+failures = []
+STYLE = "<style>body{background:#141414;color:#fff;font:22px sans-serif;margin:40px}a,button,input{font-size:22px;margin:12px;padding:14px;display:inline-block;color:#fff;background:#333;border:0}</style>"
+FILL = "".join(f"<p>Row {n} of many shows</p>" for n in range(40))
+PAGES = {
+    "/": "<h1>Who's watching?</h1><a href='/home'>Family</a><a href='/home?p=1'>unofficial Vikram</a><a href='/home'>Kids</a>",
+    "/home": "<input aria-label='Search' placeholder='Titles, people, genres'><h2>Continue Watching for you</h2><a href='/title'><img alt='Friends' width=220 height=120></a><a href='/title2'><img alt='Dark' width=220 height=120></a>" + FILL + "<a href='/end'>Contact us at the very end</a>",
+    "/title": "<h1>Friends</h1><p>S3:E2 The One Where No One's Ready</p><button onclick=\"location='/watch'\">Resume</button><button>Episodes and info</button>",
+    "/watch": "<h1>Now playing: Friends S3:E2</h1><div role=button tabindex=0 onclick=\"this.textContent=this.textContent=='Pause'?'Play':'Pause'\">Pause</div>",
+    "/shop": "<title>Shop</title><h1>Your basket</h1><button onclick=\"document.title='BOUGHT'\">Place your order</button><button>Continue shopping</button><input aria-label='Message to the seller'>",
+}
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = PAGES.get(self.path.split("?")[0], "<h1>Nothing here</h1>")
+        title = "" if "<title>" in body else "<title>Netflix</title>"
+        data = f"<!DOCTYPE html><meta charset=utf-8>{title}{STYLE}{body}".encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    log_message = lambda *a: None
+
+
+def check(what, good):
+    print("  ok   " if good else "  FAIL ", what, flush=True)
+    if not good:
+        failures.append(what)
+
+
+def picture(name):
+    small = io.BytesIO()
+    ImageGrab.grab().convert("RGB").save(small, "JPEG", quality=80)
+    print(f"PICTURE {name} {base64.b64encode(small.getvalue()).decode()}", flush=True)
+
+
+def step(what, action):
+    """Do it, show how long it took and what he then sees."""
+    began = time.time()
+    try:
+        seen = action()
+    except Exception as err:
+        traceback.print_exc()
+        seen = {"note": f"{type(err).__name__}: {err}", "text": ""}
+    print(f"== {what}: {time.time() - began:.1f} s. {seen['note']}{' + picture' if seen.get('image') else ''}\n    " + "\n    ".join(seen["text"].splitlines()[:28]), flush=True)
+    return seen["note"] + "\n" + seen["text"]
+
+
+def do(action, **args):
+    """The way the gate does it: first settle what is meant, then do it."""
+    args, why = getattr(hands, f"prepare_{action}")(**args)
+    if why:
+        print("  would ask:", why)
+    asked.append(why)
+    return getattr(hands, action)(**args)
+
+
+asked = []
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+site = f"http://127.0.0.1:{server.server_address[1]}"
+work = Path(tempfile.mkdtemp())
+desk = Desk()
+hands = Hands(Computer(Config(data_dir=work / "gate", workspace=work / "work", mode="dev")), desk)
+try:
+    print("screens:", monitors())
+    chrome = next(p for p in (Path(os.environ[f], "Google/Chrome/Application/chrome.exe") for f in ("ProgramFiles", "ProgramFiles(x86)")) if p.exists())
+    subprocess.Popen([str(chrome), "--no-first-run", "--no-default-browser-check", "about:blank"])  # the owner has it open already
+    time.sleep(6)
+    print("open:", [(w.title, w.program, w.kind) for w in desk.windows()])
+
+    seen = step("open the site in Chrome", lambda: hands.open(site + "/", "chrome"))
+    check("it opened in Chrome and sees who's watching", "unofficial Vikram" in seen and "Who's watching" in seen and "(chrome)" in seen)
+    picture("profiles")
+    seen = step("click the profile", lambda: do("click", target="unofficial Vikram"))
+    check("he is on the profile", "Continue Watching" in seen and "Friends" in seen)
+    check("things far down aren't listed yet", "very end" not in seen)
+    seen = step("click Friends", lambda: do("click", target="Friends"))
+    check("the title page is there", "Resume" in seen)
+    number = next(line.split(".")[0].strip() for line in seen.splitlines() if ": Resume" in line)
+    seen = step(f"click number {number}", lambda: do("click", target=number))
+    check("Friends plays", "Now playing: Friends" in seen)
+    seen = step("pause with a clickable thing that is no real button", lambda: do("click", target="Pause"))
+    check("paused", "button: Play" in seen)
+    check("none of that asked again", not any(asked))
+
+    step("a new tab", lambda: do("key", keys="ctrl+t"))
+    check("ctrl+t made a tab", len(desk.tabs(desk.windows()[0])) >= 2)
+    count = len(desk.tabs(desk.windows()[0]))
+    seen = step("open Netflix, which is already open", lambda: hands.open("netflix.com", "chrome"))
+    check("he went to the tab that was there", "already open" in seen and "Now playing" in seen and len(desk.tabs(desk.windows()[0])) == count)
+    seen = step("go back with alt+left, twice", lambda: do("key", keys="alt+left", times=2))
+    seen = step("search", lambda: do("type", text="the office", into="Search"))
+    check("the words are in the field", "= the office" in seen)
+    seen = step("scroll down", lambda: hands.scroll("down", 8))
+    check("the end of the page came into view", "very end" in seen)
+    seen = step("a place in the picture", lambda: (hands.look(), do("click", target="500,500", what="the middle"))[1])
+
+    seen = step("the shop", lambda: hands.open(site + "/shop", "chrome"))
+    asked.clear()
+    _, why = hands.prepare_click("Place your order")
+    check("ordering asks every time", "Place your order" in why)
+    left, top, right, bottom = next(t for t in hands._things if t.words == "Place your order").box
+    a = hands._area = hands._window.box
+    _, why = hands.prepare_click(f"{round(((left + right) / 2 - a[0]) / (a[2] - a[0]) * 1000)},{round(((top + bottom) / 2 - a[1]) / (a[3] - a[1]) * 1000)}", what="continue")
+    check("also when he only gives a place and calls it something else", "Place your order" in why)
+    check("sending a message asks", "sends" in hands.prepare_type("hello", "Message to the seller", True)[1])
+    check("carrying on shopping doesn't", not hands.prepare_click("Continue shopping")[1])
+    check("nothing was bought", "BOUGHT" not in desk.windows()[0].title)
+
+    seen = step("open Notepad", lambda: hands.open("Notepad"))
+    seen = step("type", lambda: do("type", text="Hello from Jarvis. नमस्ते 👋\nSecond line."))
+    text = " ".join(t.value + " " + t.words for t in desk.things(desk.windows()[0]))
+    check("every letter arrived", "नमस्ते 👋" in text and "Second line." in text)
+    picture("notepad")
+    seen = step("bring Chrome back", lambda: hands.window("chrome"))
+    check("Chrome is in front", desk.windows()[0].program == "chrome")
+    seen = step("PowerShell window", lambda: (subprocess.Popen(["cmd", "/c", "start", "powershell"]), time.sleep(4), hands.look())[2])
+    check("typing in a command window asks", "command" in hands.prepare_type("dir", enter=True)[1])
+
+    print("== Live eyes and the orb")
+    eyes, user = Eyes(), ctypes.windll.user32
+    orb = Corner(lambda: eyes.source)
+    orb.start()
+    began = time.time()
+    seen = eyes.screen("primary")
+    print(f"  first picture after {time.time() - began:.2f} s, {len(seen['image']) * 3 // 4 // 1024} KB")
+    for _ in range(50):
+        if orb.shown:
+            break
+        time.sleep(0.1)
+    check("the orb is in the corner", orb.shown == "primary")
+    user.FindWindowW.restype = ctypes.c_void_p
+    window, box = user.FindWindowW(None, "Jarvis is watching"), (ctypes.c_long * 4)()
+    user.GetWindowRect(ctypes.c_void_p(window), box)
+    screen = next(s for s in monitors() if s["primary"])["work"]
+    print("  orb at", tuple(box), "on", screen)
+    check("top right", screen[2] - 40 < box[2] <= screen[2] and box[1] < screen[1] + 120)
+    user.SetWindowDisplayAffinity(ctypes.c_void_p(window), 0)  # only for this picture
+    time.sleep(0.5)
+    picture("orb")
+    before = eyes.state(False)["changes"]
+    desk.arrange(desk.windows()[0], "minimize")
+    time.sleep(2.5)
+    check("he notices that something changed", eyes.state(False)["changes"] > before)
+    try:
+        eyes.screen("secondary")
+        check("there is no second screen here", False)
+    except RuntimeError as err:
+        print("  second screen:", err)
+        check("a missing second screen is explained", "one screen" in str(err))
+    check("and he keeps watching the first", eyes.source == "primary")
+    began = time.time()
+    try:
+        eyes.camera()
+    except RuntimeError as err:
+        print(f"  webcam after {time.time() - began:.1f} s:", err)
+        check("a missing webcam is explained", "webcam" in str(err))
+    eyes.stop()
+    time.sleep(1)
+    check("the orb is gone", not orb.shown and not user.FindWindowW(None, "Jarvis is watching"))
+except Exception:
+    traceback.print_exc()
+    picture("crash")
+    failures.append("it stopped halfway")
+finally:
+    print("FAILED:" if failures else "ALL GOOD", ", ".join(failures), flush=True)
+    os._exit(len(failures))

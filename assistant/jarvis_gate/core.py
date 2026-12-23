@@ -24,10 +24,15 @@ from jarvis_common.schema import SchemaError, validate
 
 from . import paths
 from .pin import Pin
-from .policy import RULES, Level, classify
+from .policy import RULES, Decision, Level, classify
 from .store import Store, canonical, digest
 
 MAX_PENDING = 25
+
+
+def _named(group: str) -> str:
+    """What a standing permission is called: "live screen view", "phone control"."""
+    return f"live {group}" if group.endswith("view") else f"{'PC' if group == 'screen' else group} control"
 
 
 class Refused(Exception):
@@ -55,6 +60,7 @@ class Gate:
             raise RuntimeError(f"handlers without a policy rule: {sorted(unknown)}")
         self.config, self.store, self.handlers = config, store, handlers
         self.previews = previews or {}
+        self.prepare = {}  # action -> function that settles what exactly is meant, and says why it needs the owner every time ("" if it doesn't)
         self.pin = Pin(store)
         self.on_pending = []  # callables that tell the owner about a new request
         self.on_say = []
@@ -62,6 +68,8 @@ class Gate:
         self.brain_seen = 0.0  # when the brain last asked for something
         self.turn = 0  # goes up when the owner interrupts; answers that belong to an older turn stop
         self.last_via = ""  # where the owner last talked to Jarvis: dashboard, telegram or voice
+        self.eyes = None  # the live view, see eyes.py
+        self.talking = lambda: False  # is the owner saying something right now? filled in by the desktop app
         self._results: dict[str, dict] = {}
         self._ui_lock = threading.Lock()
         interrupted = store.query("SELECT id FROM requests WHERE status='running'")
@@ -104,6 +112,18 @@ class Gate:
         if decision.level is Level.NEVER:
             raise Refused(decision.why)
         self._check_rate(action, rule)
+        if rule.controls_ui and self.pending() and decision.level is Level.GRANT and self._grant_for(action, rule, args):
+            raise Refused("screen and phone control are paused while an approval is waiting for the owner")
+        if action in self.prepare:
+            allowed = self._grant_for(action, rule, args)
+            try:
+                with self._ui_lock:
+                    args, why = self.prepare[action](**args)
+            except (ValueError, RuntimeError, OSError) as err:
+                # What's on the screen is only for Jarvis once the owner has allowed it.
+                return {"status": "failed", "error": str(err)[:9000] if allowed else "look at the screen first", "untrusted": rule.untrusted}
+            if why:
+                decision = Decision(Level.ASK, why)
 
         request_id = secrets.token_hex(6)
         if decision.level is Level.AUTO:
@@ -112,8 +132,6 @@ class Gate:
         if decision.level is Level.GRANT:
             grant = self._grant_for(action, rule, args)
             if grant:
-                if rule.controls_ui and self.pending():
-                    raise Refused("screen and phone control are paused while an approval is waiting for the owner")
                 self.store.run("UPDATE grants SET uses=uses+1 WHERE id=?", grant["id"])
                 self.store.audit("granted", id=request_id, action=action, args=self._short(args), grant=grant["id"])
                 return self._execute(request_id, action, args, record=False)
@@ -238,7 +256,7 @@ class Gate:
 
     def _add_grant(self, action, rule, args, minutes) -> None:
         now, scope = time.time(), self._scope(rule, args)
-        label = f"{rule.group} control" if rule.group else f"{action} → {self._scope_name(action, args, scope)}"
+        label = _named(rule.group) if rule.group else f"{action} → {self._scope_name(action, args, scope)}"
         self.store.insert("grants", target=rule.group or action, scope=scope, label=label, created=now, expires=now + minutes * 60)
 
     def _scope_name(self, action, args, scope) -> str:
@@ -263,7 +281,12 @@ class Gate:
         if self.store.query("SELECT 1 FROM requests WHERE status='running' AND action IN (%s)"
                             % ",".join(f"'{n}'" for n, r in RULES.items() if r.controls_ui)):
             return True
-        return any(g["target"] in ("screen", "phone") or RULES[g["target"]].controls_ui for g in self.grants())
+        pressing = {rule.group or name for name, rule in RULES.items() if rule.controls_ui}
+        return any(g["target"] in pressing for g in self.grants())
+
+    def allowed(self, action: str) -> bool:
+        """Does a standing permission cover this right now? Only for actions that aren't tied to one target."""
+        return not self.paused and action not in self.config.always_ask and self._grant_for(action, RULES[action], {}) is not None
 
     # ------------------------------------------------------------------ stop / resume
     def stop(self, via: str) -> None:
@@ -271,6 +294,8 @@ class Gate:
         self.store.set("paused", "1")
         self.store.run("UPDATE grants SET revoked=1")
         self.store.audit("stopped", via=via)
+        if self.eyes:
+            self.eyes.stop()
         for row in self.pending():
             if self.store.run("UPDATE requests SET status='running' WHERE id=? AND status='pending'", row["id"]):
                 self._finish(row["id"], "denied", {"error": "the owner stopped Jarvis"}, via)
@@ -300,7 +325,7 @@ class Gate:
         except Exception as err:  # the AI should see a failed tool, not a dead gate
             if not isinstance(err, (Refused, OSError, ValueError, RuntimeError)):
                 traceback.print_exc()
-            result = {"status": "failed", "error": f"{type(err).__name__}: {err}"[:2000]}
+            result = {"status": "failed", "error": f"{'' if isinstance(err, (ValueError, RuntimeError)) else type(err).__name__ + ': '}{err}"[:9000], "untrusted": rule.untrusted}
         if self.paused:  # stopped while this was running: withhold what it returned
             result = {"status": "denied", "error": "the owner stopped Jarvis while this was running; it may have finished"}
         if record:
@@ -352,6 +377,15 @@ class Gate:
             return  # you interrupted this one; it's only kept in the conversation
         for tell in self.on_say:
             threading.Thread(target=tell, args=(text, kind, spoken), daemon=True).start()
+
+    def look(self, pictures: bool = True) -> dict | None:
+        """What the live view shows. None unless the owner allowed it and it is still on."""
+        view = None if self.paused or not self.eyes else self.eyes.state(pictures)
+        return view and {**view, "speak_up": self.store.get("initiative", "1") == "1"}
+
+    def wanted(self) -> bool:
+        """The owner is talking, or something is waiting: the brain should drop what it does for itself."""
+        return self.unread() or self.talking()
 
     def unread(self) -> bool:
         """Something is waiting for the brain."""

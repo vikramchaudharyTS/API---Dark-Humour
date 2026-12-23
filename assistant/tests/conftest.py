@@ -7,10 +7,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from jarvis_brain import local  # noqa: E402
 from jarvis_gate import app  # noqa: E402
 from jarvis_gate.config import Config  # noqa: E402
 
 PIN = "correct horse"
+local.PATIENCE = 0  # no model is ever just starting here
 
 
 @pytest.fixture

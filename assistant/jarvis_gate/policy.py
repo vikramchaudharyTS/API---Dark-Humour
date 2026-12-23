@@ -70,8 +70,13 @@ A, G, K = Level.AUTO, Level.GRANT, Level.ASK
 
 
 def _screen(schema: dict) -> Rule:
-    return Rule(G, "Screen control", schema, group="screen", max_grant_minutes=30,
+    return Rule(G, "Screen control", schema, group="screen", max_grant_minutes=60 * 8,
                 untrusted=True, controls_ui=True, hidden=True)
+
+
+def _pc(description: str, schema: dict) -> Rule:
+    """One permission for all of it, for a while. What matters (paying, sending, deleting, commands) still asks: see Hands.prepare_*."""
+    return Rule(G, description, schema, group="screen", max_grant_minutes=60 * 8, private=True, untrusted=True, controls_ui=True)
 
 
 def _phone(description: str, schema: dict) -> Rule:
@@ -127,12 +132,14 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
                                   clips={"type": "array", "minItems": 1, "maxItems": 60,
                                          "items": obj(start=SECONDS, end=SECONDS, title=SHORT)})),
     # --- Files --------------------------------------------------------------------
-    "files.list": Rule(A, "List a folder.", obj(path=PATH), private=True),
+    "files.list": Rule(A, "List a folder, the newest first, with when each file last changed. The owner's folders are ~/Downloads, ~/Desktop, ~/Documents, ~/Pictures and ~/Videos.", obj(path=PATH), private=True),
     "files.read": Rule(A, "Read a text file.", obj(path=PATH), private=True, untrusted=True),
     "files.image": Rule(A, "Look at an image file, like a screenshot or a photo, so you can see what's in it.", obj(path=PATH), private=True, untrusted=True),
     "files.write": Rule(A, "Write a text file. Automatic inside the workspace, asks elsewhere.",
                         obj(path=PATH, text={"type": "string", "maxLength": 500_000})),
     "files.trash": Rule(K, "Move a file or folder to Jarvis's trash folder. Nothing is deleted for good.", obj(path=PATH)),
+    "files.move": Rule(K, "Move or rename files and folders, to tidy up. Put everything in one call: the owner approves the whole list at once. New folders are made as needed, and nothing is overwritten.",
+                       obj(moves={"type": "array", "minItems": 1, "maxItems": 300, "items": obj(**{"from": PATH, "to": PATH})})),
     # --- This computer --------------------------------------------------------------
     "computer.open_app": Rule(G, "Open an application by name.", obj(name=SHORT), scope="name", max_grant_minutes=60 * 24),
     "computer.open_url": Rule(K, "Open a web address in the owner's browser.", obj(url={"type": "string", "minLength": 8, "maxLength": 2000})),
@@ -148,6 +155,21 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
     "shell.run": Rule(K, f"Run a {'PowerShell' if WINDOWS else 'shell'} command as the owner. The owner sees the full command first. Prefer a specific tool when one exists.",
                       obj(["command"], command={"type": "string", "minLength": 1, "maxLength": 3000},
                           timeout={"type": "integer", "minimum": 1, "maximum": 600}), untrusted=True, controls_ui=True),
+    # --- Hands: the owner's PC the way the owner uses it, see connectors/hands.py ---------------
+    "pc.open": _pc("Open an app, or a website (give its address). Name a browser if the owner did. If it's already open in a tab, you go to that tab. Then see what's there; the owner is usually signed in already.",
+                   obj(["what"], what={"type": "string", "minLength": 1, "maxLength": 2000}, browser={"type": "string", "enum": ["chrome", "edge", "firefox", "brave", "opera", "vivaldi"]})),
+    "pc.look": _pc("See what's on the screen right now: the buttons, links, fields and words in the window in front, and a picture. window: another open window, by its title. find: only list what says this.",
+                   obj([], window=SHORT, find=SHORT)),
+    "pc.click": _pc("Click something on the screen, in any app or page. target: its number or its words from the last look, or a place in the last picture like 500,120 (across and down, each 0 to 1000).",
+                    obj(["target"], target=SHORT, how={"type": "string", "enum": ["left", "right", "double"]}, what={**SHORT, "description": "For a place: what is there."})),
+    "pc.type": _pc("Type text. into: the field to click first, by number or words. enter: press enter afterwards.", obj(["text"], text=STR, into=SHORT, enter=BOOL)),
+    "pc.key": _pc("Press a key or a combination, like enter, f5, space, ctrl+t, alt+left or win+d.", obj(["keys"], keys={**SHORT, "maxLength": 40}, times={**COUNT, "maximum": 30})),
+    "pc.scroll": _pc("Scroll to see more. over: something in the part that should scroll.",
+                     obj([], direction={"type": "string", "enum": ["down", "up", "left", "right"]}, pages={**COUNT, "maximum": 10}, over=SHORT)),
+    "pc.drag": _pc("Drag one thing onto another; both like target in pc_click.", obj(start=SHORT, end=SHORT)),
+    "pc.window": _pc("Bring an open window to the front, close it, or move it to another screen.",
+                     obj(["title"], title=SHORT, do={"type": "string", "enum": ["front", "close", "minimize", "maximize", "main screen", "second screen"]})),
+    "pc.wait": _pc("Wait while something loads, then look again.", obj([], seconds={"type": "integer", "minimum": 1, "maximum": 30})),
     # --- Screen: same names and inputs as Claude's computer toolset ------------------
     "screen.screenshot": _screen(obj()),
     "screen.zoom": _screen(obj(region=REGION)),
@@ -175,9 +197,14 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
     "phone.type": _phone("Type text on the phone (plain ASCII only).", obj(text=STR)),
     "phone.key": _phone("Press a phone button.", obj(key={"type": "string", "enum": ["home", "back", "recents", "enter", "power", "volume_up", "volume_down"]})),
     "phone.open_app": _phone("Open an Android app by package name, e.g. com.google.android.youtube.", obj(package=SHORT)),
-    # --- Webcam: one still picture of what's in front of the computer -------------------
-    "camera.look": Rule(G, "Take one picture through the webcam to see what's in front of it.", obj(),
-                        group="camera", max_grant_minutes=30, private=True, untrusted=True),
+    # --- Eyes: a live view that stays on. Looking only; the mouse and keyboard are screen.* ---
+    "eyes.screen": Rule(G, "Watch the owner's screen live. Use it whenever they want you to look at, follow, check or learn from anything on a screen. "
+                           "It stays on: from then on you see that screen with everything they say. which: primary is the main screen, secondary is the other one.",
+                        obj(which={"type": "string", "enum": ["primary", "secondary"]}), group="screen view", max_grant_minutes=60 * 24 * 7, private=True, untrusted=True),
+    "eyes.camera": Rule(G, "Watch through the webcam live. Use it whenever the owner wants you to see them, their outfit, or something they hold up. "
+                           "It stays on: from then on you see them with everything they say.",
+                        obj(), group="webcam view", max_grant_minutes=60 * 24 * 7, private=True, untrusted=True),
+    "eyes.stop": Rule(A, "Stop watching the screen or webcam.", obj()),
     # --- Web --------------------------------------------------------------------------
     "web.search": Rule(A, "Search the web. Returns results with the fitting lines from the first pages. news=true for current events.",
                        obj(["query"], query={"type": "string", "minLength": 1, "maxLength": 300}, news=BOOL), untrusted=True),
@@ -203,9 +230,9 @@ def classify(action: str, args: dict, config, known_urls) -> Decision:
         zone = paths.zone(path, config)
         if zone is paths.Zone.PROTECTED:
             return Decision(Level.NEVER, "that location holds keys or the gate itself")
-        if action == "files.trash" and paths.contains_protected(path, config):
+        if action in ("files.trash", "files.move") and paths.contains_protected(path, config):
             return Decision(Level.NEVER, "that folder contains keys or the gate itself")
-        writes = action in ("files.write", "files.trash")
+        writes = action in ("files.write", "files.trash", "files.move")
         allowed = zone is paths.Zone.WORKSPACE or (zone is paths.Zone.READABLE and not writes)
         if not allowed:
             level, why = max(level, Level.ASK), "outside the folders Jarvis may use freely"

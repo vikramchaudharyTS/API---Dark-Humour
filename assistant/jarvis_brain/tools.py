@@ -51,13 +51,15 @@ def describe_outcome(action: str, outcome: dict) -> Result:
     status = outcome["status"]
     if status == "done":
         output = outcome.get("output", "done")
-        if isinstance(output, dict) and "image" in output:
-            return Result(output.get("note", "OK"), image=output)
+        if isinstance(output, dict) and ("image" in output or "note" in output):  # note: the gate's own words; text: what the screen says
+            text = "\n".join(part for part in (output.get("note", ""), quote_untrusted(action, output["text"]) if output.get("text") else "") if part)
+            return Result(text or "OK", image={k: output[k] for k in ("image", "media_type")} if output.get("image") else None)
         text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False, indent=1)
         return Result(quote_untrusted(action, text) if outcome.get("untrusted") else text)
     if status == "pending":
         return Result(f"Not done yet. {outcome['note']} (request {outcome['id']})", error=True)
-    return Result(f"{status}: {outcome.get('error', '')}", error=True)
+    error = outcome.get("error", "")
+    return Result(f"{status}: {quote_untrusted(action, error) if outcome.get('untrusted') else error}", error=True)
 
 
 class Toolbox:
@@ -72,23 +74,25 @@ class Toolbox:
         self.asked: set[str] = set()  # requests still waiting for the owner
         self.screen = False
         self.tools: dict[str, Tool] = {}
-        for item in gate.call("manifest"):
+        manifest = gate.call("manifest")
+        hands = any(item["action"] == "pc.look" for item in manifest)
+        for item in manifest:
             action = item["action"]
             if only is not None and action not in only:
                 continue
             if item["hidden"]:  # the screen tools: a toolset of their own for the cloud model
                 self.screen = True
-                if not (include_screen and action in SCREEN_TOOLS):  # the local model can see, so give it them as plain tools
+                if hands or not (include_screen and action in SCREEN_TOOLS):  # the local model can see, so give it them as plain tools
                     continue
             if item["private"] and not private:
                 continue
             schema = item["schema"]
-            if item["asks"]:  # let the model say why; the owner sees it marked as Jarvis's words
+            if item["asks"] and (not action.startswith("pc.") or action == "pc.open"):  # let the model say why; the owner sees it marked as Jarvis's words
                 schema = {**schema, "properties": {**schema["properties"], "why": {"type": "string", "maxLength": 300, "description": "One short sentence for the owner: why you want this."}}}
             if action in SCREEN_TOOLS:
                 description = SCREEN_TOOLS[action]
             else:
-                description = item["description"] + (" The owner must approve this." if item["asks"] else "")
+                description = item["description"] + (" The owner must approve this." if item["asks"] and not action.startswith("pc.") else "")
             self._add(action.replace(".", "_"), description, schema, self._runner(action, (only or {}).get(action, {})))
         if only is None:
             self._add("remember", "Save one lasting fact the owner told you or asked you to keep.", obj(fact=TEXT), lambda fact: memory.save(fact, private))

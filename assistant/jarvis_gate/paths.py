@@ -68,7 +68,23 @@ def contains_protected(path: Path, config) -> bool:
     return any(_inside(Path(os.path.realpath(p)), path) for p in protected)
 
 
+def similar(path: Path) -> Path:
+    """The file that was meant when there is none with exactly this name: people leave out the ending, or a dash."""
+    key = lambda name: "".join(c for c in name.casefold() if c.isalnum())
+    try:
+        files = [f for f in path.parent.iterdir() if f.is_file()] if key(path.name) else []
+        for fits in (lambda f: key(f.name) == key(path.name), lambda f: key(f.stem) == key(path.name) or key(f.stem) == key(path.stem),
+                     lambda f: len(key(path.stem)) > 3 and key(path.stem) in key(f.stem)):
+            if found := [f for f in files if fits(f)]:
+                return Path(os.path.realpath(max(found, key=lambda f: f.stat().st_mtime)))
+    except OSError:
+        pass
+    return path
+
+
 def raw_paths(action: str, args: dict) -> list[str]:
+    if action == "files.move":
+        return [move[end] for move in args["moves"] for end in ("from", "to")]
     if action.startswith("files."):
         return [args["path"]]
     if action.startswith("video."):
@@ -86,10 +102,14 @@ def paths_in(action: str, args: dict) -> list[Path]:
 def absolutise(action: str, args: dict, config) -> dict:
     """Return args with every path replaced by its fully resolved absolute form, so what
     the owner reads in the approval is exactly what will be used."""
+    if action == "files.move":
+        return {"moves": [{end: str(resolve(move[end], config)) for end in ("from", "to")} for move in args["moves"]]}
     if action.startswith("files."):
-        return {**args, "path": str(resolve(args["path"], config))}
+        path = resolve(args["path"], config)
+        return {**args, "path": str(similar(path) if action in ("files.read", "files.image") and not path.exists() else path)}
     if action.startswith("video."):
-        return {**args, "file": str(resolve(args["file"], config))}
+        path = resolve(args["file"], config)
+        return {**args, "file": str(path if path.exists() else similar(path))}
     if action == "youtube.upload":
         return {**args, "videos": [{**v, "file": str(resolve(v["file"], config))} for v in args["videos"]]}
     return args

@@ -1,7 +1,7 @@
 """The only door between the AI and the gate.
 
 It offers exactly: list the tools, request an action, look up a request, receive events,
-and talk to the owner. There is no method to approve, change policy, or read settings,
+see through the live view while the owner has it on, and talk to the owner. There is no method to approve, change policy, or read settings,
 and unknown methods are refused.
 """
 
@@ -47,6 +47,8 @@ class Rpc:
             "part": lambda text, turn: gate.part(str(text)[:5_000], turn),
             "activity": lambda text: gate.say(str(text)[:300], "activity"),
             "announce": lambda text: gate.say(str(text)[:5_000], "notification"),  # Jarvis speaking up on his own
+            "look": lambda pictures=True: gate.look(pictures is True),
+            "wanted": lambda: gate.wanted(),
         }
 
     def trusted(self, handler) -> bool:

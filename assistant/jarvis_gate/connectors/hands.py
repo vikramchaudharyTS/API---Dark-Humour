@@ -1,0 +1,408 @@
+"""Jarvis's hands: he looks at what is in front, clicks, types and scrolls, and sees what came of it.
+
+Every step answers with what the screen shows afterwards, so he works from what is really there. And before a step that
+matters (paying, sending, deleting, running a command) the gate asks the owner again, whatever was allowed before:
+prepare_* finds out which thing on the screen is meant and whether it is one of those. That goes by the real name of the
+button under the mouse, not by what the AI says about it.
+"""
+
+from __future__ import annotations
+
+import re
+import socket
+import time
+
+from ..eyes import _gist, differs, jpeg
+from .desk import BROWSERS, Thing, Window
+
+PROGRAMS = {program.removesuffix(".exe"): name for name, program in BROWSERS.items()}  # "msedge": "edge"
+LONGEST = 1280  # pixels of a picture, enough to read a page
+MAX_THINGS, MAX_TEXT = 90, 6500
+
+# A button that starts like this does something that is hard to take back.
+_FIRST = r"(?:(?:yes|ok|okay|please|now|and|confirm|continue|agree|accept|proceed|go|to|&|,|-|–|i|ill|slide|swipe|tap|click|review)\W+)*"
+IMPORTANT = re.compile(rf"\W*{_FIRST}(?:buy|pay|purchase|order(?! (?:history|status|details|summary|by|again)\b)|place (?:\w+ ){{0,2}}order|check ?out|book(?:$| (?:now|it|a|an|the|tickets?|seats?|ride|appointment))|"
+                       r"subscribe|start (?:\w+ )?(?:membership|subscription|trial)|donate|tip|bid|invest|trade|sell|(?:go )?(?:long|short)$|withdraw|deposit|transfer|top up|recharge|add money|"
+                       r"send|submit|post$|post (?:now|it|comment|reply|tweet|all)|publish|upload|tweet$|reply$|comment$|forward$|share (?:now|post|to|with)|go live|call$|(?:voice|video|start) call|dial|invite|"
+                       r"delete|remove|erase|wipe|format|clear (?:all|data|history|browsing)|empty|discard|dont save|reset|factory|uninstall|install|run as|"
+                       r"deactivate|close (?:my )?account|cancel (?:my )?(?:order|subscription|membership|plan|account)|sign (?:contract|document)|authori[sz]e|grant|approve|"
+                       r"shut ?down|restart|turn off (?:defender|protection|firewall|security)|disable (?:defender|protection|firewall|security))\b", re.IGNORECASE)
+MONEY = re.compile(r"\b(?:check ?out|payments?|pay\.|billing|net ?banking|paypal|razorpay|stripe|paytm|phonepe|upi|place your order|bank)\b", re.IGNORECASE)
+MESSAGE = re.compile(r"\b(?:message|reply|comment|post|tweet|whats happening|mail|chat|say something|send)\b", re.IGNORECASE)
+COMMANDS = {"cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "openconsole", "conhost", "wsl", "bash", "mintty", "regedit", "putty", "taskschd", "mmc"}
+COMMAND = re.compile(r"\b(?:powershell|pwsh|cmd(?:\.exe)?(?: |$)|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|msiexec|javascript:|reg (?:add|delete))", re.IGNORECASE)
+ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)+[a-z]{2,24}(?::\d+)?(?:[/?#]\S*)?|https?://\S+", re.IGNORECASE)
+PLACE = re.compile(r"\W*(\d{1,4})\s*[,;/ ]\s*(\d{1,4})\W*")
+SAYS = "This one matters, so I ask every time: "
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[^\w ]+", " ", text.replace("'", "").replace("’", "")).casefold().split())
+
+
+def _short(words: str, longest: int = 90) -> str:
+    return words if len(words) <= longest else words[:longest].rstrip() + "…"
+
+
+def site_name(what: str) -> str:
+    """What the tab of this page is called: "slack" for https://app.slack.com, "netflix" for Netflix. "" for one particular page."""
+    if not ADDRESS.fullmatch(what):
+        return _plain(what) if len(_plain(what)) > 2 else ""
+    host, _, page = re.sub(r"^\w+://", "", what.casefold()).partition("/")
+    if len(page.strip("/")) > 12 or host.startswith(("localhost", "127.")):
+        return ""
+    parts = [p for p in host.split(":")[0].split(".") if p not in ("www", "app", "web", "m", "co", "in", "uk")]
+    return parts[-2] if len(parts) > 1 else parts[0] if parts else ""
+
+
+def matters(words: str, kind: str = "button") -> bool:
+    """Is this the name of something that shouldn't be pressed without asking? A long text is a title, not a button."""
+    plain = _plain(words)
+    return kind != "text" and len(plain.split()) <= 7 and bool(IMPORTANT.match(plain))
+
+
+def best(words: str, things: list[Thing]) -> list[Thing]:
+    """The things that fit these words best. More than one if there is no telling them apart."""
+    wanted = _plain(words)
+    if not wanted:
+        return []
+    for fits in (lambda name: name == wanted, lambda name: name.startswith(wanted + " ") or name.startswith(wanted), lambda name: wanted in name,
+                 lambda name: set(wanted.split()) <= set(name.split()), lambda name: len(name) > 3 and f" {name} " in f" {wanted} "):
+        found = [t for t in things if fits(_plain(t.words or t.value))]
+        for better in (lambda t: t.kind != "text", lambda t: t.page, lambda t: t.note != "greyed out"):
+            found = [t for t in found if better(t)] or found
+        if found:
+            return found
+    return []
+
+
+class Hands:
+    def __init__(self, apps, desk):
+        self._apps, self._desk = apps, desk  # apps: starts programs by name, see computer.py
+        self._window: Window | None = None
+        self._things: list[Thing] = []
+        self._area, self._seen = (0, 0, 1, 1), 0.0
+
+    # --- seeing ----------------------------------------------------------------------------
+    def _front(self, title: str = "") -> Window:
+        windows = self._desk.windows()
+        if not windows:
+            raise RuntimeError("no window is open right now")
+        if not title:
+            return windows[0]
+        wanted = _plain(title)
+        for fits in (lambda w: _plain(w.title) == wanted, lambda w: wanted in _plain(w.title), lambda w: wanted in w.program or w.program in wanted.split(), lambda w: set(wanted.split()) & set(_plain(w.title).split())):
+            if found := [w for w in windows if fits(w)]:
+                return found[0]
+        raise ValueError(f"no open window is called {title}. Open are: " + ", ".join(_short(w.title, 50) for w in windows[:12]))
+
+    def _look(self, window: Window) -> list[Thing]:
+        """Read the window, and give everything that can be used a number."""
+        things = self._desk.things(window)
+        useful = [t for t in things if t.kind not in ("text", "heading")]
+        kept, known = [], set()
+        for thing in things:
+            key = (thing.kind, thing.words, thing.box[0] // 8, thing.box[1] // 8)
+            inside = lambda t: t.box[0] - 3 <= thing.box[0] and t.box[1] - 3 <= thing.box[1] and thing.box[2] <= t.box[2] + 3 and thing.box[3] <= t.box[3] + 3
+            if key in known or thing.kind in ("text", "heading") and any(inside(t) and _plain(thing.words) in _plain(t.words) for t in useful):
+                continue  # the words on a button are listed as the button
+            known.add(key)
+            kept.append(thing)
+        kept.sort(key=lambda t: (not t.page, t.middle[1] // 24, t.box[0]))
+        for number, thing in enumerate((t for t in kept if t.kind not in ("text", "heading")), 1):
+            thing.number = number
+        self._window, self._things, self._seen = window, kept, time.monotonic()
+        return kept
+
+    @staticmethod
+    def _address(window: Window, things: list[Thing]) -> str:
+        if window.program not in PROGRAMS:
+            return ""
+        return next((t.value for t in things if t.kind == "field" and not t.page and t.value and " " not in t.value), "")
+
+    def _describe(self, find: str = "") -> str:
+        window, things = self._window, self._things
+        lines = [f"In front: {_short(window.title, 120)} ({window.program})"]
+        if address := self._address(window, things):
+            lines.append(f"Address: {_short(address, 150)}")
+        others = [_short(w.title, 60) for w in self._desk.windows() if w.handle != window.handle][:8]
+        if others:
+            lines.append("Also open: " + " | ".join(others))
+        if find:
+            words = set(_plain(find).split())
+            things = [t for t in things if words & set(_plain(f"{t.words} {t.value}").split())]
+        lines.append("What's on it (use the numbers or the words to click):" if things else "I can't read any words or buttons in it; go by the picture." if not find else f"Nothing on it says {find}. Scroll, or look somewhere else.")
+        size, count = 0, 0
+        for thing in things:
+            count += thing.number > 0
+            line = f"{thing.number}. {thing.kind}: " if thing.number else "- "
+            line += _short(thing.words or "(no name)") + (f" = {_short(thing.value, 80)}" if thing.value and thing.value != thing.words else "") + (f" ({thing.note})" if thing.note else "")
+            size += len(line)
+            if size > MAX_TEXT or count > MAX_THINGS:
+                lines.append("… and more. Use pc_look with find to search for something.")
+                break
+            lines.append(line)
+        return "\n".join(lines)
+
+    def _picture(self) -> dict:
+        image, self._area = self._desk.picture(self._window.box)
+        return jpeg(image, LONGEST, 80)
+
+    def _report(self, note: str, picture: bool | None = None, find: str = "") -> dict:
+        """What happened and what is on the screen now. With a picture when the words alone say too little."""
+        page = [t for t in self._things if t.page or not any(x.page for x in self._things)]
+        wants = len(page) < 8 if picture is None else picture
+        try:
+            image = self._picture() if wants else {}
+        except (OSError, RuntimeError):
+            image = {}
+        return {"note": note, "text": self._describe(find), **image}
+
+    def _settle(self, longest: float = 2.5, still: float = 0.35) -> None:
+        """Wait until the window stops changing."""
+        began, quiet, before = time.monotonic(), time.monotonic(), None
+        while time.monotonic() - began < longest:
+            try:
+                now = _gist(self._desk.picture(self._front().box)[0])
+            except (OSError, RuntimeError):
+                now = None
+            if before is None or now is None or differs(before, now):
+                quiet = time.monotonic()
+            elif time.monotonic() - quiet >= still:
+                return
+            before = now
+            time.sleep(0.12)
+
+    def _after(self, note: str, longest: float = 2.5, still: float = 0.35) -> dict:
+        self._settle(longest, still)
+        self._look(self._front())
+        return self._report(note)
+
+    def look(self, window: str = "", find: str = "") -> dict:
+        chosen = self._front(window)
+        if window:
+            self._desk.activate(chosen)
+            self._settle(1.0, 0.2)
+        self._look(self._front(window))
+        return self._report("This is what's on the screen now.", picture=not find, find=find)
+
+    # --- which thing is meant, and does it matter? The gate calls these before anything happens ----------
+    def _find(self, target: str) -> Thing:
+        target = target.strip().strip("\"'“”")
+        if self._window is None or time.monotonic() - self._seen > 600:
+            self._look(self._front())
+        if re.fullmatch(r"\W*\d{1,3}\W*", target):
+            number = int(re.sub(r"\D", "", target))
+            if thing := next((t for t in self._things if t.number == number), None):
+                return thing
+        if place := PLACE.fullmatch(target):
+            x, y = (min(int(v), 1000) / 1000 for v in place.groups())
+            left, top, right, bottom = self._area if self._area != (0, 0, 1, 1) else self._window.box
+            x, y = round(left + x * (right - left)), round(top + y * (bottom - top))
+            thing = self._desk.at(x, y) or Thing("thing", "", (x, y, x, y))
+            return Thing(thing.kind, thing.words, (x, y, x, y))
+        words = re.sub(r"^\d{1,3}\.\s*(?=\S)", "", target)
+        words = re.sub(r"^(?:button|link|field|item|tab|menu item|checkbox|text): ", "", words)
+        found = best(words, self._things)
+        if len(found) != 1:  # look again: the screen may have changed, or he hasn't looked yet
+            self._look(self._front())
+            found = best(words, self._things) or found
+        if not found:
+            raise ValueError(f"nothing on the screen is called “{target}”. This is what's there:\n{self._describe()}")
+        if len(found) > 1 and len({t.middle for t in found}) > 1:
+            if len({_plain(t.words) for t in found}) > 1 or len(found) > 3:
+                raise ValueError(f"several things fit “{target}”, so use a number: " + "; ".join(f"{t.number}. {t.kind} “{_short(t.words, 60)}”" for t in found[:12]))
+        return found[0]
+
+    def _why(self, thing: Thing | None, pressing: bool = True) -> str:
+        window = self._window
+        if thing and pressing and matters(thing.words, thing.kind):
+            return SAYS + f"“{_short(thing.words, 60)}”."
+        if pressing and MONEY.search(f"{window.title} {self._address(window, self._things)}") and (thing is None or thing.kind in ("button", "link", "item", "thing")):
+            return SAYS + "this page is about paying."
+        return ""
+
+    def _typing(self, text: str, enter: bool, where: Thing | None) -> str:
+        """Why typing this needs the owner, or ""."""
+        window, enter = self._window, enter or "\n" in text
+        if window.program in COMMANDS or window.kind == "#32770" and window.program == "explorer" or COMMAND.search(text):
+            return SAYS + "this can run a command on your PC."
+        if enter and where and MESSAGE.search(where.words) and "search" not in where.words.casefold():
+            return SAYS + "this sends what I typed."
+        return self._why(where, pressing=False) or (self._why(None) if enter and not (where and "search" in where.words.casefold()) else "")
+
+    def _pin_down(self, thing: Thing) -> dict:
+        return {"target": thing.words, "kind": thing.kind, "at": list(thing.middle), "window": self._window.title}
+
+    def prepare_click(self, target: str, how: str = "left", what: str = "") -> tuple[dict, str]:
+        thing = self._find(target)
+        why = self._why(thing) if how != "right" else ""
+        if not why and not thing.words and matters(what):
+            why = SAYS + f"“{_short(what, 60)}”."
+        return {**self._pin_down(thing), "how": how, **({"what": what} if what else {})}, why
+
+    def prepare_type(self, text: str, into: str = "", enter: bool = False) -> tuple[dict, str]:
+        if into:
+            thing = self._find(into)
+            return {"text": text, "enter": enter, "into": self._pin_down(thing)}, self._typing(text, enter, thing)
+        if self._window is None:
+            self._look(self._front())
+        return {"text": text, "enter": enter, "into": {"window": self._window.title}}, self._typing(text, enter, self._desk.focused())
+
+    def prepare_key(self, keys: str, times: int = 1) -> tuple[dict, str]:
+        self._look(self._front())
+        names, focused = self._names(keys), self._desk.focused()
+        why = ""
+        if "enter" in names or "return" in names:
+            why = self._typing("", True, focused) or self._why(focused)
+        elif "space" in names and focused and focused.kind != "field":
+            why = self._why(focused)
+        elif {"delete", "del"} & set(names) and not (focused and focused.kind == "field"):
+            why = SAYS + "this can delete something."
+        elif self._window.program in COMMANDS and not {"ctrl", "alt", "win"} & set(names):
+            why = SAYS + "this can run a command on your PC."
+        return {"keys": "+".join(names), "times": times, "window": self._window.title}, why
+
+    @staticmethod
+    def _names(keys: str) -> list[str]:
+        keys = keys.strip().casefold()
+        return [k.strip().replace(" ", "") or "plus" for k in keys.split("+")] if keys != "+" else ["plus"]
+
+    # --- doing ---------------------------------------------------------------------------------------
+    def _go(self, title: str) -> None:
+        """Bring the right window to the front. The owner may have just typed the PIN in Jarvis's window."""
+        window = self._front(title) if self._window is None or self._window.title != title else self._window
+        self._desk.activate(window)
+
+    def _where_now(self, thing: dict) -> tuple[int, int]:
+        """The place to click. If it was a while ago, it may have moved."""
+        if time.monotonic() - self._seen < 6 or not thing["target"]:
+            return tuple(thing["at"])
+        self._settle(1.0, 0.2)
+        self._look(self._front(thing["window"]))
+        same = [t for t in self._things if t.words == thing["target"] and t.kind == thing["kind"]]
+        if not same:
+            raise ValueError(f"“{thing['target']}” isn't there any more. This is what's there now:\n{self._describe()}")
+        x, y = thing["at"]
+        return min((t.middle for t in same), key=lambda m: (m[0] - x) ** 2 + (m[1] - y) ** 2)
+
+    def click(self, target: str, kind: str, at: list[int], window: str, how: str = "left", what: str = "") -> dict:
+        self._go(window)
+        x, y = self._where_now({"target": target, "kind": kind, "at": at, "window": window})
+        self._desk.click(x, y, how)
+        verb = {"double": "Double-clicked", "right": "Right-clicked"}.get(how, "Clicked")
+        return self._after(f"{verb} the {kind} “{_short(target or what, 80)}”. Check below if that did what you wanted.")
+
+    def type(self, text: str, into: dict, enter: bool = False) -> dict:
+        self._go(into["window"])
+        if "target" in into:
+            x, y = self._where_now(into)
+            self._desk.click(x, y)
+            time.sleep(0.15)
+            field = next((t for t in self._things if t.kind == "field" and t.box[0] <= x <= t.box[2] and t.box[1] <= y <= t.box[3]), None)
+            if field and field.value and field.box[3] - field.box[1] < 90:  # one line that already says something: replace it
+                self._desk.keys(["ctrl", "a"])
+        self._desk.type(text)
+        if enter:
+            time.sleep(0.1)
+            self._desk.keys(["enter"])
+        return self._after("Typed it" + (" and pressed enter." if enter else "."), *((5, 0.6) if enter else ()))
+
+    def key(self, keys: str, times: int = 1, window: str = "") -> dict:
+        self._go(window)
+        for _ in range(times):
+            self._desk.keys(self._names(keys))
+            time.sleep(0.05)
+        return self._after(f"Pressed {keys}" + (f" {times} times." if times > 1 else "."))
+
+    def scroll(self, direction: str = "down", pages: int = 1, over: str = "") -> dict:
+        window = self._front()
+        self._desk.activate(window)
+        if over:
+            x, y = self._find(over).middle
+        else:
+            x, y = (window.box[0] + window.box[2]) // 2, (window.box[1] + window.box[3]) * 11 // 20
+        self._desk.scroll(x, y, direction, 6 * pages)
+        return self._after(f"Scrolled {direction}.")
+
+    def drag(self, start: str, end: str) -> dict:
+        first, second = self._find(start).middle, self._find(end).middle
+        self._desk.activate(self._window)
+        self._desk.drag(first, second)
+        return self._after("Dragged it.")
+
+    def window(self, title: str, do: str = "front") -> dict:
+        window = self._front(title)
+        screen = {"main screen": "primary", "second screen": "secondary"}.get(do, "")
+        self._desk.arrange(window, do, screen)
+        return self._after({"close": "Closed", "minimize": "Minimised", "maximize": "Maximised"}.get(do, "Moved" if screen else "Brought up") + f" {_short(window.title, 80)}" + (f" to the {do}." if screen else "."))
+
+    def wait(self, seconds: int = 3) -> dict:
+        time.sleep(min(seconds, 30))
+        self._look(self._front())
+        return self._report(f"Waited {seconds} seconds.")
+
+    # --- opening an app or a page ------------------------------------------------------------------------
+    def open(self, what: str, browser: str = "") -> dict:
+        what = what.strip()
+        if there := self._already(what, browser):
+            return there
+        before = {w.handle: w.title for w in self._desk.windows()}
+        if ADDRESS.fullmatch(what):
+            url = what if "://" in what else f"https://{what}"
+        elif browser:  # "Netflix" in Chrome
+            url = self._site(what)
+        else:
+            try:
+                note, url = self._apps.open_app(what), ""
+            except ValueError as err:
+                if "several" in str(err):
+                    raise
+                url = self._site(what)
+        if url:
+            used = self._desk.browse(url, browser)
+            note = f"Opened {url}" + (f" in {used}." if used else ".")
+        began = time.monotonic()
+        while time.monotonic() - began < 12:  # until something new is in front
+            windows = self._desk.windows()
+            if windows and before.get(windows[0].handle) != windows[0].title:
+                break
+            time.sleep(0.2)
+        return self._after(note + " Check below what's there, for example whether the owner is already signed in.", 9 if url else 5, 0.9 if url else 0.5)
+
+    def _already(self, what: str, browser: str) -> dict | None:
+        """The tab that has it open, if there is one. The owner doesn't want everything twice."""
+        name = site_name(what)
+        if not name:
+            return None
+        found = []
+        for window in self._desk.windows():
+            if window.program in PROGRAMS and (not browser or PROGRAMS[window.program] == browser):
+                for tab in self._desk.tabs(window):
+                    if name in _plain(tab.words).split() or name in _plain(tab.words).replace(" ", ""):
+                        found.append((window, tab))
+        if not found:
+            return None
+        # The one that is being used rather than a front page: "general - Acme - Slack" says more than "Slack".
+        window, tab = max(found, key=lambda pair: (_plain(pair[1].words).split()[-1:] == [name] and len(_plain(pair[1].words).split()) > 1, pair[1].note == "selected", len(pair[1].words)))
+        self._desk.activate(window)
+        if tab.note != "selected":
+            same = [t for t in self._desk.tabs(window) if t.words == tab.words]
+            self._desk.click(*(same or [tab])[0].middle)
+        others = [_short(t.words, 60) for _, t in found if t is not tab]
+        return self._after(f"It was already open in {PROGRAMS[window.program].title()}, so I went to that tab: “{_short(tab.words, 80)}”."
+                           + (" Other tabs that fit: " + " | ".join(others[:6]) + ". Click one of those if it's the better one." if others else ""), 4, 0.5)
+
+    @staticmethod
+    def _site(name: str) -> str:
+        """The website of that name if there is one, else a search for it."""
+        from urllib.parse import quote_plus
+
+        host = f"www.{re.sub(r'[^a-z0-9-]', '', name.casefold())}.com"
+        if " " not in name and len(host) > 8:
+            try:
+                socket.getaddrinfo(host, 443)
+                return f"https://{host}"
+            except OSError:
+                pass
+        return f"https://www.google.com/search?q={quote_plus(name)}"

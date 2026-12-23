@@ -16,6 +16,8 @@ import types
 
 from jarvis_common.system import NO_WINDOW, WINDOWS
 
+from ..eyes import monitors
+
 MAX_OUTPUT = 30_000
 SCREEN_LONG_EDGE = 1366  # what the model sees; clicks are scaled back up
 
@@ -173,26 +175,7 @@ class Computer:
         return {str(name).casefold() for name in (found if isinstance(found, list) else [found])}
 
     def _monitors(self) -> list[dict]:
-        """Every screen, left-to-right: its full rectangle, and its work area (the part not under the taskbar)."""
-        user = ctypes.windll.user32
-        user.SetProcessDPIAware()  # so the pixels we read and set are the real ones, not scaled guesses
-
-        class Info(ctypes.Structure):  # MONITORINFO: size, full rect, work rect, flags
-            _fields_ = [("size", ctypes.c_uint32), ("monitor", ctypes.c_long * 4), ("work", ctypes.c_long * 4), ("flags", ctypes.c_uint32)]
-
-        screens: list[dict] = []
-
-        def each(handle, _hdc, _rect, _data):
-            info = Info()
-            info.size = ctypes.sizeof(Info)
-            user.GetMonitorInfoW(ctypes.c_void_p(handle), ctypes.byref(info))
-            screens.append({"rect": tuple(info.monitor), "work": tuple(info.work), "primary": bool(info.flags & 1)})
-            return True
-
-        proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(each)
-        user.EnumDisplayMonitors(None, None, proc, 0)
-        screens.sort(key=lambda s: s["rect"][0])  # order them the way they really sit on the desk
-        return screens
+        return monitors()
 
     def move_window(self, where: str = "next") -> str:
         """Move the active (foreground) window onto another monitor and size it to that screen's work area.

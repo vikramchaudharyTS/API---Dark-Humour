@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import sys
 
+from jarvis_common.system import WINDOWS
+
 from .config import Config
 from .connectors import demo, youtube
-from .connectors.camera import Camera
 from .connectors.computer import Computer, Mac, Screen
+from .connectors.desk import Desk
 from .connectors.files import Files
+from .connectors.hands import Hands
 from .connectors.phone import Phone
 from .connectors.video import Video
 from .connectors.web import Web
 from .core import Gate
+from .eyes import NAMES, Eyes
 from .policy import RULES
 from .store import Store
 
@@ -35,7 +39,7 @@ def start(config: Config, store: Store):
     return gate, dashboard
 
 
-def build(config: Config, store: Store | None = None) -> Gate:
+def build(config: Config, store: Store | None = None, desk=None) -> Gate:
     config.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     config.workspace.mkdir(parents=True, exist_ok=True)
     store = store or Store(config.data_dir / "gate.db")
@@ -54,12 +58,21 @@ def build(config: Config, store: Store | None = None) -> Gate:
     if sys.platform == "darwin":
         expose("mac", Mac())
     expose("web", Web(config, store))
+    hands = None
     if config.screen_enabled:
         expose("screen", Screen())
+        if WINDOWS or desk:
+            hands = Hands(Computer(config), desk or Desk())
+            expose("pc", hands)
+            for name in ("open_app", "open_url", "open_url_in", "move_window"):  # pc.open and pc.window do these, and look at the result
+                handlers.pop(f"computer.{name}", None)
     if config.phone_enabled:
         expose("phone", Phone(config.phone_serial))
-    if config.camera_enabled:
-        expose("camera", Camera())
+    eyes = Eyes()
+    for action, handler, on in (("eyes.screen", eyes.screen, config.screen_enabled), ("eyes.camera", eyes.camera, config.camera_enabled),
+                                ("eyes.stop", eyes.stop, config.screen_enabled or config.camera_enabled)):
+        if on:
+            handlers[action] = handler
     if config.youtube_enabled or config.demo:
         expose("youtube", demo.DemoYouTube(config) if config.demo else youtube.YouTube(config))
         previews["youtube.upload"] = lambda videos: youtube.upload_preview(videos, config.youtube_audited or config.demo)
@@ -80,9 +93,27 @@ def build(config: Config, store: Store | None = None) -> Gate:
 
     previews["shell.run"] = lambda command, timeout=60: f"Run this command on your computer, as you:\n\n{command}"
     previews["mac.applescript"] = lambda script: f"Run this AppleScript on your Mac:\n\n{script}"
+    previews["files.move"] = lambda moves: f"Move {len(moves)} {'file or folder' if len(moves) == 1 else 'files and folders'}:\n\n" + "\n".join(f"{m['from']}  →  {m['to']}" for m in moves)
     previews["files.write"] = lambda path, text: f"Write {len(text):,} characters to {path}:\n\n{text}"
 
+    see = "Watch your {} live, until you say stop.\n\nHe sees it with everything you say, and keeps an eye on it in between. The pictures go to the AI model Jarvis uses and aren't saved."
+    previews["eyes.screen"] = lambda which: see.format(NAMES[which])
+    previews["eyes.camera"] = lambda: see.format("webcam")
+
+    more = "\n\nWith PC control he can click, type, scroll and open things for you in any app. He still asks every time before he pays, sends, deletes, installs or runs a command."
+    on = lambda title: f" in “{title}”" if title else ""
+    previews["pc.open"] = lambda what, browser="": f"Open {what}{f' in {browser.title()}' if browser else ''}.{more}"
+    previews["pc.look"] = lambda window="", find="": f"Look at what's on your screen{on(window)}.{more}"
+    previews["pc.click"] = lambda target, kind, at, window, how="left", what="": f"{'Double-click' if how == 'double' else 'Right-click' if how == 'right' else 'Click'} the {kind} “{target or what or 'without a name'}”{on(window)}.{more}"
+    previews["pc.type"] = lambda text, into, enter=False: f"Type this{' into “' + into['target'] + '”' if into.get('target') else ''}{on(into.get('window'))}{' and press enter' if enter else ''}:\n\n{text}{more}"
+    previews["pc.key"] = lambda keys, times=1, window="": f"Press {keys}{f' {times} times' if times > 1 else ''}{on(window)}.{more}"
+
     gate = Gate(config, store, handlers, previews)
+    if hands:
+        gate.prepare = {"pc.click": hands.prepare_click, "pc.type": hands.prepare_type, "pc.key": hands.prepare_key}
+    gate.eyes = eyes
+    eyes.allowed = lambda source: gate.allowed("eyes.camera" if source == "camera" else "eyes.screen")
+    eyes.on_change = lambda source: (store.audit("eyes", watching=NAMES.get(source, "nothing")), gate.tell_brain("eyes"))
     handlers["owner.notify"] = lambda text: gate.say(text, "notification") or "delivered"
     gate.starters = starters
     return gate

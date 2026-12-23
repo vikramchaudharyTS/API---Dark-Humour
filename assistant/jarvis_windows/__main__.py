@@ -16,12 +16,33 @@ from jarvis_gate.store import Store
 from . import win
 
 
+# What older versions put in gate.toml, and what it is now. Installing over an old version keeps that file, so
+# without this the screen and the webcam would stay switched off forever. Lines you changed yourself don't match.
+OLD_SETTINGS = (
+    ("[screen]                          # mouse, keyboard and screenshots on this computer\nenabled = false\n",
+     "[screen]                          # let Jarvis watch your screens live, and use the mouse and keyboard (he asks first)\nenabled = true\n"),
+    ('readable_folders = ["~/Videos"]   # Jarvis can read here, never write\n',
+     'readable_folders = ["~/Videos", "~/Downloads"]   # Jarvis can read here, never write\n'),
+)
+CAMERA = "\n[camera]                          # let Jarvis watch through the webcam live (he asks first)\nenabled = true\n"
+
+
+def upgraded(text: str) -> str:
+    for old, new in OLD_SETTINGS:
+        text = text.replace(old, new)
+    return text if any(line.strip().startswith("[camera]") for line in text.splitlines()) else text.rstrip("\n") + "\n" + CAMERA
+
+
 def prepare() -> settings.Config:
     folder = settings.default_data_dir()
     folder.mkdir(parents=True, exist_ok=True)
     if not (folder / "gate.toml").exists():
         shutil.copy(Path(__file__).parent.parent / "config/gate.windows.toml", folder / "gate.toml")
         win.start_at_login(True)
+    toml = folder / "gate.toml"
+    before = toml.read_text(encoding="utf-8-sig")
+    if (after := upgraded(before)) != before:
+        toml.write_text(after, encoding="utf-8")
     if sys.stdout is None:
         log = folder / "jarvis.log"
         sys.stdout = sys.stderr = open(log, "w" if log.exists() and log.stat().st_size > 2_000_000 else "a", encoding="utf-8", buffering=1)

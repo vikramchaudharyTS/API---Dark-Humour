@@ -91,6 +91,17 @@ body:not(.gated) #gate{display:none}
 .switch[aria-checked=true]::after{transform:translateX(20px)}
 #warn{position:fixed;top:66px;left:50%;transform:translateX(-50%);background:var(--red);color:#fff;border-radius:16px;padding:9px 18px;font-size:14px;z-index:3;max-width:calc(100vw - 32px)}
 body.gated #top button,body.asking #top button{display:none}
+#eye.on{color:var(--hot)}
+#look{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(106px + env(safe-area-inset-bottom,0px));display:flex;gap:4px;padding:6px;border-radius:26px;background:#1c1a18f2;border:1px solid var(--line);z-index:3;max-width:calc(100vw - 24px)}
+#look button{height:40px;padding:0 16px;border-radius:20px;font-size:15px;white-space:nowrap;transition:background .2s}
+#look button:hover{background:var(--glass)}
+#look button[aria-pressed=true]{background:var(--ink);color:#141210}
+#look:not([hidden])~#words{opacity:0}
+#view{position:fixed;top:70px;left:22px;width:min(250px,34vw);margin:0;z-index:2;transition:opacity .4s}
+#view img{display:block;width:100%;border-radius:14px;border:1px solid var(--line);background:#000}
+#view figcaption{color:var(--soft);font-size:13.5px;padding:6px 2px}
+#view figcaption::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--hot);margin-right:7px}
+body.gated #view,body.asking #view,body.gated #look,body.asking #look{opacity:0;pointer-events:none}
 #words,#dock{transition:left .35s,opacity .4s}
 @media(min-width:900px){body.side #words,body.side #dock{left:calc(50% - 210px)}body.side #words{width:min(600px,calc(100vw - 480px))}}
 body.asking #words,body.asking #dock,body.gated #words,body.gated #dock{opacity:0;pointer-events:none}
@@ -105,9 +116,12 @@ body.asking #words,body.asking #dock,body.gated #words,body.gated #dock{opacity:
   <button id="stop" class="quiet">Stop everything</button>
   <button id="more" class="round" aria-label="Conversation, activity and settings"><svg viewBox="0 0 24 24"><path d="M4 8h16M4 16h10"/></svg></button></header>
 <div id="warn" role="alert" hidden></div>
+<figure id="view" hidden><img id="seen" alt="What Jarvis sees right now"><figcaption id="where"></figcaption></figure>
+<div id="look" role="group" aria-label="What Jarvis watches" hidden><button data-s="primary">Main screen</button><button data-s="secondary">Second screen</button><button data-s="camera">Webcam</button><button data-s="off">Stop watching</button></div>
 <div id="words"><p id="you"></p><div id="say" aria-live="polite"><p id="line"></p></div></div>
 <div id="dock">
   <button id="mic" aria-label="Microphone"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/><path id="slash" d="M4 4l16 16"/></svg></button>
+  <button id="eye" class="round" aria-label="What Jarvis watches" aria-expanded="false" hidden><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
   <form id="type"><input id="text" aria-label="Type to Jarvis" placeholder="Type instead" maxlength="20000" autocomplete="off"><button id="send" class="round" aria-label="Send" hidden><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
   <button id="hush" class="round" aria-label="Stop talking"><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></svg></button>
 </div>
@@ -154,7 +168,7 @@ function askPin(first){
 
 /* --- permission --- */
 const span=m=>m<60?m+' minutes':m<1440?m/60+(m===60?' hour':' hours'):m/1440+(m===1440?' day':' days');
-const titles={'telegram.send':'Can I send this?','youtube.upload':'Can I upload this?','youtube.update':'Can I change this video?','shell.run':'Can I run this command?','computer.open_app':'Can I open this?','computer.open_url':'Can I open this page?','files.write':'Can I write this file?','files.trash':'Can I move this to the trash?','files.read':'Can I read this file?','web.fetch':'Can I visit this page?'};
+const titles={'pc.open':'Can I open this?','pc.look':'Can I use your PC?','pc.click':'Can I click this?','pc.type':'Can I type this?','pc.key':'Can I press this?','eyes.screen':'Can I watch this screen?','eyes.camera':'Can I look through your webcam?','telegram.send':'Can I send this?','youtube.upload':'Can I upload this?','youtube.update':'Can I change this video?','shell.run':'Can I run this command?','computer.open_app':'Can I open this?','computer.open_url':'Can I open this page?','files.write':'Can I write this file?','files.trash':'Can I move this to the trash?','files.move':'Can I move these?','files.read':'Can I read this file?','web.fetch':'Can I visit this page?'};
 function card(p){
   const box=make('form','sheet');box.append(make('h2','',titles[p.action]||'Can I do this?'),make('pre','',p.preview));
   if(p.why)box.append(make('p','note','Why I’m asking: '+p.why));
@@ -162,9 +176,10 @@ function card(p){
   let choice;
   if(p.grant_minutes){
     choice=make('select','field');choice.setAttribute('aria-label','How long to allow this');
-    const what=p.grant_group?p.grant_group+' control':'this, to the same target';
-    choice.append(new Option('Just this once',0));
+    const see=p.grant_group.endsWith('view'),what=see?'this whenever I ask,':p.grant_group?(p.grant_group==='screen'?'PC':p.grant_group)+' control':'this, to the same target';
+    choice.append(new Option(see?'This time, until I say stop':'Just this once',0));
     for(const m of [10,30,60,480,1440,10080])if(m<=p.grant_minutes)choice.append(new Option(`Allow ${what} for ${span(m)}`,m));
+    if(p.grant_group==='screen'){choice.options[0].text='Just this step';choice.value=60}
     box.append(choice);
   }
   const pin=make('input','field');pin.type='password';pin.autocomplete='off';pin.placeholder='Your PIN';pin.setAttribute('aria-label','Your PIN');
@@ -197,6 +212,21 @@ function settings(s){
     b.append(n);b.insertAdjacentHTML('beforeend','<svg viewBox="0 0 24 24"><path d="M9 7v10l8-5z" fill="currentColor"/></svg>');b.onclick=()=>{talk('voice',{voice:v.id});pick(v.id)};return b}));
   pick(t.voice);
 }
+const places={primary:'Your main screen, live',secondary:'Your second screen, live',camera:'Your webcam, live'};
+let watching='',glance;
+function eyes(e){
+  $('eye').hidden=!e;if(!e)return;
+  $('eye').classList.toggle('on',!!e.on);
+  for(const b of $('look').children){const s=b.dataset.s;b.hidden=s==='off'?!e.on:s==='camera'?!e.camera:!e.screen;b.setAttribute('aria-pressed',s===e.on)}
+  $('where').textContent=places[e.on]||'';
+  if(e.on!==watching){watching=e.on;clearTimeout(glance);$('view').hidden=true;if(watching)peek()}
+}
+/* what he sees, once a second while this window is open */
+function peek(){
+  const next=()=>{glance=setTimeout(peek,1000)};
+  if(document.hidden)return next();
+  const i=new Image();i.onload=()=>{if(watching){$('seen').src=i.src;$('view').hidden=false;next()}};i.onerror=()=>{if(watching)next()};i.src='/api/eyes.jpg?'+Date.now();
+}
 const pick=id=>{for(const b of $('voices').children)b.setAttribute('aria-checked',b.dataset.v===id)};
 
 async function poll(){
@@ -218,7 +248,7 @@ async function poll(){
     $('nogrants').hidden=!!s.grants.length;
     $('grants').replaceChildren(...s.grants.map(g=>{const r=make('div','line'),b=make('button','quiet','Remove');b.onclick=async()=>{await call('/api/revoke',{id:g.id});poll()};const t=make('span','',g.label);t.append(make('small','',`Until ${new Date(g.expires*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'})}, used ${g.uses} times`));r.append(t,b);return r}));
     $('audit').replaceChildren(...s.audit.map(auditRow));
-    settings(s);ready(s.parts||[]);
+    settings(s);eyes(s.eyes);ready(s.parts||[]);
     if(!s.talk)$('status').textContent=(s.demo?'Demo accounts. ':'')+(s.status.join('. ')||'Type below');
     document.title=s.pending.length?'Jarvis needs you':'Jarvis';
   }catch(e){if(e.message)$('status').textContent='Not running'}
@@ -272,7 +302,10 @@ $('tabs').onclick=e=>{if(e.target.dataset.p)page(e.target.dataset.p)};
 const side=on=>{$('side').classList.toggle('open',on);document.body.classList.toggle('side',on)};
 $('more').onclick=()=>{side(true);page('log')};$('shut').onclick=()=>side(false);
 for(const [id,what] of [['s_listen','listen'],['s_speak','speak'],['s_initiative','initiative'],['s_login','login']])$(id).onclick=async()=>{await talk(what);poll()};
-addEventListener('keydown',e=>{if(e.key==='Escape')side(false)});
+const choose=on=>{$('look').hidden=!on;$('eye').setAttribute('aria-expanded',on)};
+$('eye').onclick=()=>choose($('look').hidden);
+$('look').onclick=async e=>{const source=e.target.dataset.s;if(!source)return;choose(false);await talk('eyes',{source});poll()};
+addEventListener('keydown',e=>{if(e.key==='Escape'){side(false);choose(false)}});
 
 /* --- the presence: 14,000 points of light --- */
 const canvas=$('orb'),gl=canvas.getContext('webgl',{alpha:false,antialias:false,powerPreference:'low-power'});

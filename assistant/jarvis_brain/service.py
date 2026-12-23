@@ -6,10 +6,11 @@ import json
 import random
 import time
 import traceback
+from collections import deque
 from datetime import datetime
 
 from . import prompts
-from .claude import BrainError, ClaudeBrain
+from .claude import BrainError, ClaudeBrain, View
 from .config import DAYS
 from .gate_client import GateClient, GateDown
 from .local import LocalBrain
@@ -19,8 +20,10 @@ from .tools import Toolbox, describe_outcome, quote_untrusted
 QUIET_SECONDS = 15  # let someone finish a burst of messages before reacting
 REFLECT_EVERY = 180  # at most this often, he thinks over what was said
 BUSY = 45  # don't think to himself while a conversation is this fresh
-WAIT_WORDS = ("Let me check.", "One moment.", "Let me look that up.", "Give me a second.")
-SLOW = ("web_", "video_", "telegram_", "youtube_", "shell_", "screen_", "computer_")  # tools worth saying "one moment" for
+GLANCE = {"camera": 15}  # seconds between two looks of his own; 6 for a screen, and longer when looking takes long
+SPEAK_UP = 45  # while watching, he doesn't start talking by himself more often than this
+WAIT_WORDS = ("Let me check.", "One moment.", "On it.", "Give me a second.", "Okay, let me see.")
+SLOW = ("web_", "video_", "telegram_", "youtube_", "shell_", "screen_", "computer_", "pc_", "eyes_")  # tools worth saying "one moment" for
 
 
 class Service:
@@ -32,17 +35,22 @@ class Service:
         self._arrived: dict[int, dict] = {}
         self._actions = {item["action"]: item for item in self.gate.call("manifest")}
         self._reflected, self._owner_near = 0.0, 0.0
+        self._watching, self._next_glance, self._spoke_up, self._changes = False, 0.0, 0.0, None
+        self._noticed: deque = deque(maxlen=40)  # (when, where, what the owner was doing)
+        self._new_notes = 0
+        self._last_words: deque = deque(maxlen=5)  # what you two said last, so "tell me when it's done" still counts later
+        eyes = (prompts.HANDS if "pc.look" in self._actions else "") + (prompts.EYES if "eyes.stop" in self._actions else "")
         private_here = config.mode != "hybrid"
         system = lambda extra="": prompts.SYSTEM.format(name=config.name, personality=config.personality, extra=extra)
         if config.mode != "cloud":
             box = Toolbox(self.gate, self.memory, True, include_screen=True)
-            self.local = LocalBrain(config, box, system(), self._activity, where=self._where, about=lambda: self._about(True))
+            self.local = LocalBrain(config, box, system(eyes), self._activity, where=self._where, about=lambda: self._about(True))
         else:
             self.local = None
         if config.mode == "local":
             self.main = self.local
         else:
-            extra = "" if private_here else prompts.CLOUD_PRIVATE
+            extra = eyes if private_here else prompts.CLOUD_PRIVATE
             known = self._about(False)  # a snapshot; the cloud brain's system can't change mid-conversation
             box = Toolbox(self.gate, self.memory, private_here, delegate=None if private_here else self._delegate)
             self.main = ClaudeBrain(config, box, system(extra) + (f"\n\n{known}" if known else ""), self._activity, claude_client)
@@ -64,10 +72,20 @@ class Service:
         if text:
             self.gate.call("say", text=text, spoken=spoken)
 
-    def _answer(self, brain, text: str, turn: int | None) -> str:
+    def _view(self) -> View | None:
+        """What he sees right now, if the owner has the live view on."""
+        seen = self.gate.call("look") if "eyes.stop" in self._actions else None
+        if not seen:
+            return None
+        ages = [p["ago"] for p in seen["pictures"][:-1]]
+        pictures = f"The last picture is this very moment; the {'one' if len(ages) == 1 else 'ones'} before it {'is' if len(ages) == 1 else 'are'} from {', '.join(f'{a:g}' for a in ages)} seconds ago." if ages else "The picture is this very moment."
+        notes = "".join(f"\n- {datetime.fromtimestamp(when):%H:%M:%S} {what}" for when, where, what in list(self._noticed)[-12:] if where == seen["where"])
+        return View(prompts.VIEW.format(where=seen["where"], pictures=pictures, notes=f" What you noticed until now:{notes}\n" if notes else ""), seen["pictures"])
+
+    def _answer(self, brain, text: str, turn: int | None, view: View | None = None) -> str:
         """Think, and pass the answer on sentence by sentence so it can be spoken right away. Returns the final text."""
         if turn is None:
-            answer = brain.run(self._stamp(text))
+            answer = brain.run(self._stamp(text), view=view)
             self._say(answer)
             return answer
         said, wanted = [], True
@@ -81,7 +99,7 @@ class Service:
         def on_tool(name: str) -> None:
             if not said and name.startswith(SLOW):
                 tell(random.choice(WAIT_WORDS))
-        answer = brain.run(self._stamp(text), tell, on_tool)
+        answer = brain.run(self._stamp(text), tell, on_tool, view)
         if answer:
             self.gate.call("say", text=answer, spoken=True, turn=turn)
         elif wanted and not said:  # small models sometimes finish without a word
@@ -112,9 +130,15 @@ class Service:
                         brain.reset()
                     return self._say("Fresh start. I still have my saved memories.")
                 spoken = prompts.SPOKEN if event.get("via") == "voice" else ""
-                reply = self._answer(self.main, spoken + event["text"], event.get("turn"))
+                view = self._view()
+                brain = self._private_brain if view else self.main  # what he sees stays with the local model, if there is one
+                reply = self._answer(brain, spoken + event["text"], event.get("turn"), view)
                 if reply.strip():
                     self.memory.talked(event["text"], reply)
+                    self._last_words.append((event["text"], reply))
+                self._owner_near = time.monotonic()
+            elif kind == "eyes":  # the live view was switched on or off
+                self._watching, self._changes, self._next_glance = self.gate.call("look", pictures=False) is not None, None, 0.0
             elif kind == "hello":  # first start after installing
                 self._owner_near = time.monotonic()
                 self._answer(self.main, prompts.HELLO, event.get("turn"))
@@ -155,8 +179,9 @@ class Service:
             brain = self._private_brain if private else self.main
         brain.toolbox.asked.discard(event["id"])
         result = describe_outcome(event["action"], event)
+        view = self._view() if brain is self._private_brain else None
         self._say(brain.run(self._stamp(f"(From the gatekeeper) Your earlier request {event['id']}, {event['action']}, finished with status "
-                                        f"{event['status']}.\n{result.text}\nTell the owner briefly and continue if there was more to do.")))
+                                        f"{event['status']}.\n{result.text}\nTell the owner briefly and continue if there was more to do."), view=view))
 
     def telegram_ready(self, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
@@ -191,19 +216,54 @@ class Service:
                 except BrainError as err:
                     self._say(f"Your {schedule.at} task failed: {err}")
 
+    def glance(self) -> None:
+        """While the live view is on, he looks by himself too: he notes what you do, and speaks up if you asked him to or something is wrong."""
+        now = time.monotonic()
+        if not self._watching or self.local is None or now < self._next_glance or now - self._owner_near < 4:
+            return
+        state = self.gate.call("look", pictures=False)
+        if state is None:
+            self._watching = False
+            return
+        if state["changes"] == self._changes:
+            return
+        seen = self.gate.call("look")
+        if seen is None:
+            return
+        talks = "\n".join(f"Owner: {owner[:300]}\nYou: {jarvis[:300]}" for owner, jarvis in self._last_words)
+        notes = "\n".join(f"- {datetime.fromtimestamp(when):%H:%M:%S} {what}" for when, where, what in list(self._noticed)[-6:] if where == seen["where"])
+        thought = self.local.think(prompts.WATCH_SYSTEM.format(name=self.cfg.name, where=seen["where"]),
+                                   f"It is {datetime.now():%H:%M:%S}.\n\nWhat you noticed before:\n{notes or '- nothing yet'}\n\nWhat you two said last:\n{talks or 'nothing yet'}",
+                                   prompts.WATCH_SHAPE, stop=lambda: self.gate.call("wanted"), pictures=seen["pictures"], longest=160)
+        self._next_glance = time.monotonic() + max(GLANCE.get(seen["source"], 6), 3 * (time.monotonic() - now))
+        if thought is None:  # the owner started talking
+            return
+        self._changes = seen["changes"]
+        doing, say = (str(thought.get(key) or "").strip()[:300] for key in ("doing", "say"))
+        if doing and (not self._noticed or self._noticed[-1][2] != doing):
+            self._noticed.append((time.time(), seen["where"], doing))
+            self._new_notes += 1
+        if say and seen.get("speak_up") and time.monotonic() - self._spoke_up > SPEAK_UP and not self.gate.call("wanted"):
+            self._spoke_up = time.monotonic()
+            self.local.said([{"role": "user", "content": f"(You were watching the {seen['where']}. {doing})"}, {"role": "assistant", "content": say}])
+            self.gate.call("announce", text=say)
+
     def reflect(self) -> None:
-        """Between conversations, think over what was said: keep facts, form a view, note what to follow up."""
+        """Between conversations, think over what was said and seen: keep facts, form a view, note what to follow up."""
         if self.local is None or time.monotonic() - self._owner_near < BUSY or time.monotonic() - self._reflected < REFLECT_EVERY:
             return
         talks = self.memory.talks()
-        if not talks:
+        if not talks and self._new_notes < 10:
             return
         self._reflected = time.monotonic()
         recent = "\n\n".join(f"Owner: {owner}\n{self.cfg.name}: {jarvis}" for _, _, owner, jarvis in talks[-12:])
+        if self._new_notes:
+            recent += "\n\nWhat you saw them do meanwhile:\n" + "\n".join(f"- {datetime.fromtimestamp(at):%H:%M} ({where}) {what}" for at, where, what in list(self._noticed)[-self._new_notes:])
         when = datetime.now().astimezone().strftime("%A %Y-%m-%d %H:%M")
-        thought = self.local.think(prompts.REFLECT_SYSTEM.format(name=self.cfg.name, now=when), recent, prompts.REFLECT_SHAPE)
+        thought = self.local.think(prompts.REFLECT_SYSTEM.format(name=self.cfg.name, now=when), recent, prompts.REFLECT_SHAPE, stop=lambda: self.gate.call("wanted"))
         if thought is None:
             return
+        self._new_notes = 0
         for fact in thought.get("learned") or []:
             if isinstance(fact, str) and fact.strip():
                 self.memory.save(fact.strip()[:400], private=True)
@@ -216,14 +276,16 @@ class Service:
                 self.memory.think("plan", item["text"].strip()[:300], due=time.time() + min(hours, 24 * 30) * 3600)
         if isinstance(thought.get("mention"), str) and thought["mention"].strip():
             self.memory.think("thought", thought["mention"].strip()[:300])
-        self.memory.thought_about(talks[-1][0])
+        if talks:
+            self.memory.thought_about(talks[-1][0])
 
     def step(self, wait: float = 20) -> None:
-        event = self.gate.call("next_event", wait=min(wait, 5) if self._arrived else wait)
+        event = self.gate.call("next_event", wait=min(wait, 2 if self._watching else 5 if self._arrived else wait))
         if event:
             self.handle(event)
         self.telegram_ready()
         self.schedules_due()
+        self.glance()
         self.reflect()
 
     def forever(self, changed=lambda: False) -> None:

@@ -27,6 +27,15 @@ jobs:
       - run: pip install -q -r deploy/windows/requirements.in pytest && pip install -q --no-deps openwakeword==0.4.0
       - run: choco install -y --no-progress ffmpeg-full
       - run: python -X utf8 -m pytest tests -q -p no:cacheprovider
+  hands-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -q -r deploy/windows/requirements.in
+      - run: python -X utf8 -u tests/windows/hands.py
   live-windows:
     runs-on: windows-latest
     timeout-minutes: 25

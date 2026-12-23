@@ -16,7 +16,8 @@ from jarvis_voice.pocket import DEFAULT, VOICES, Pocket
 from jarvis_voice.sound import Room
 from jarvis_voice.talk import Talk
 
-from . import win
+from . import looking, win
+from .corner import Corner
 from .model import Model, Step
 
 # Short things you say that don't need any thinking. Each may be mixed with "okay", "Jarvis" and the like.
@@ -43,6 +44,11 @@ def plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w ]", "", text).casefold().split())
 
 
+NOW_WATCHING = {
+    "primary": ("Okay, I'm on your main screen. I see it live.", "Got your main screen. Go ahead, I'm watching.", "I'm watching your main screen now."),
+    "secondary": ("Okay, I'm over on your second screen. I see it live.", "Got your second screen. Go ahead, I'm watching.", "I'm watching your second screen now."),
+    "camera": ("There you are. I can see you now.", "Okay, I'm looking through your webcam.", "I see you, live."),
+}
 TRY = "Hello. This is how I sound. If you like it, I'll keep it."
 
 
@@ -75,6 +81,9 @@ class Desktop:
         self.gate.on_part.append(self._part)
         self.gate.on_say.append(self._heard_from_jarvis)
         self.gate.on_pending.append(self._needs_permission)
+        self.gate.talking = lambda: self.talk is not None and self.talk.state == "hearing"
+        self.corner = Corner(lambda: self.gate.eyes.source, lambda: self.live()["state"] in ("hearing", "thinking", "speaking"))
+        self._looked_for = 0  # goes up with every "look at this", so only the last one counts
         self._mute_if_wanted()
 
     # --- choices you make in the window, kept in the gate's own database ----------------
@@ -99,7 +108,8 @@ class Desktop:
         talk = {"listen": self.listens, "speak": self.speaks, "login": win.starts_at_login(), "voice": self._chosen_voice(),
                 "initiative": self.initiative,
                 "voices": [{"id": key, "name": v.name, "about": v.about} for key, v in VOICES.items()]} if self.cfg.voice_enabled else None
-        return {"talk": talk, "parts": [asdict(step) for step in self.steps]}
+        can = {"screen": "eyes.screen" in self.gate.handlers, "camera": "eyes.camera" in self.gate.handlers}
+        return {"talk": talk, "parts": [asdict(step) for step in self.steps], "eyes": {"on": self.gate.eyes.source, **can} if any(can.values()) else None}
 
     def control(self, what: str, body: dict) -> None:
         if what == "mic":
@@ -112,12 +122,18 @@ class Desktop:
             self.store.set("speak", "0" if self.speaks else "1")
             if not self.speaks:
                 self.mouth.hush()
+        elif what == "eyes":
+            source = body.get("source")
+            if source not in ("primary", "secondary", "camera", "off"):
+                raise ValueError("unknown view")
+            self._look(source, "", "dashboard")
         elif what == "initiative":
             self.store.set("initiative", "0" if self.initiative else "1")
         elif what == "login":
             win.start_at_login(not win.starts_at_login())
         elif what == "voice" and body.get("voice") in VOICES:
             self.store.set("voice", body["voice"])
+            self._hushed = False
             self.mouth.hush()
             self.say(TRY)
         else:
@@ -163,7 +179,7 @@ class Desktop:
                     if locked:
                         self.talk.sleep() if self.talk.awake else None
                         continue
-                    self.talk.idle = 120 if self.window and self.window.visible else 30
+                    self.talk.idle = 120 if self.window and self.window.visible or self.gate.eyes.source else 30
                     self.talk.hear(block)
                 return
             except Exception:
@@ -255,9 +271,51 @@ class Desktop:
         elif THANKS.fullmatch(words):
             self.say("Okay." if words.startswith("no") else random.choice(("Any time.", "You're welcome.", "Of course.")))
             self.talk.answered() if self.talk else None
-        elif self._can_answer():
+        elif self._can_answer() and not self._about_looking(text, "voice"):
             self._waiting = True
             self.gate.owner_said(text, "voice")
+
+    # --- what it looks at ---------------------------------------------------------------
+    def _about_looking(self, text: str, via: str) -> bool:
+        """True if this was about his eyes and is taken care of here."""
+        now = self.gate.eyes.source
+        source, alone = looking.wanted(plain(text), bool(now))
+        if source == "screen":
+            if not alone and now:  # "what am I doing?" while he's already watching something
+                return False
+            source = now if now in ("primary", "secondary") else self.store.get("eyes_screen", "primary")
+        action = "eyes.camera" if source == "camera" else "eyes.screen"
+        if not source or (source == now and not alone) or (source != "off" and action not in self.gate.handlers):
+            return False
+        if alone:  # the brain doesn't hear about it, so put it in the conversation here
+            self.store.say(text, "you")
+        self._look(source, "" if alone else text, via)
+        return True
+
+    def _look(self, source: str, question: str, via: str) -> None:
+        """Open his eyes, or close them, and then pass on what you asked. In a thread, because it may need your PIN first."""
+        self._looked_for += 1
+        number, self.gate.last_via = self._looked_for, via
+        if source == "off":
+            was = self.gate.eyes.source
+            self.gate.eyes.stop()
+            return self.gate.say(random.choice(("Okay, eyes closed.", "Done, I'm not looking any more.", "Okay, I stopped watching.")) if was else "I wasn't watching anything.")
+        self._waiting = True
+
+        def look():
+            args = {} if source == "camera" else {"which": source}
+            outcome = self.gate.request("eyes.camera" if source == "camera" else "eyes.screen", args, "You asked me to look.", wait=300)
+            if number != self._looked_for or outcome["status"] == "pending":  # you asked for something else, or never answered
+                return
+            if outcome["status"] == "done":
+                if source != "camera":
+                    self.store.set("eyes_screen", source)
+                self._version += 1
+                if question:
+                    self._last_talk = time.monotonic()
+                    return self.gate.owner_said(question, via)
+            self.gate.say(random.choice(NOW_WATCHING[source]) if outcome["status"] == "done" else outcome["error"] if outcome["status"] == "failed" else "Okay, I won't look.")
+        threading.Thread(target=look, daemon=True, name="look").start()
 
     def _can_answer(self) -> bool:
         if self.gate.paused:
@@ -276,7 +334,8 @@ class Desktop:
             return False
         return True
 
-    def _typed(self) -> None:
+    def _typed(self, text: str = "") -> bool:
+        """You typed something. True if it's taken care of here, so the brain doesn't need to see it."""
         self._interrupt()
         self._hushed = False  # typing to him is reaching out; he can answer again
         self._you = ("", self._you[1] + 1)
@@ -284,6 +343,8 @@ class Desktop:
         self._last_talk = time.monotonic()
         if self.talk and self.talk.awake:
             self.talk.expecting = True
+        ready = not self.gate.paused and not (self.model and not self.model.ready.is_set())
+        return bool(text and ready and self._about_looking(text, "dashboard"))
 
     def _interrupt(self) -> None:
         self.mouth.hush()
@@ -314,7 +375,7 @@ class Desktop:
 
     # --- what it says -------------------------------------------------------------------
     def say(self, text: str) -> None:
-        if self.speaks:
+        if self.speaks and not self._hushed:
             self.room.speakers(True)
             self.mouth.say(text)
 
@@ -348,6 +409,7 @@ class Desktop:
             jobs += [self._run_room, self._get_voice, self._get_hearing]
         else:
             self.steps[:2] = []
+        self.corner.start()
         for job in jobs:
             threading.Thread(target=job, daemon=True, name=job.__name__).start()
 

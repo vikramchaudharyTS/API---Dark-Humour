@@ -1,0 +1,42 @@
+import pytest
+
+from jarvis_brain.excuses import excuse, promise
+
+
+@pytest.mark.parametrize("said", [  # all of these he really said
+    "I can open Netflix, but I can't log into your",
+    "I can open the site, but I can't log into your Netflix account or access your unofficial profiles—that requires your password.",
+    "Once you're logged in, you can tell me which episode you want to resume.",
+    "Netflix is open. You'll need to log in to find Friends.",
+    "I can see the homepage, but I can't actually click around or log into your unofficial profile—that's something only you can do since it's your account.",
+    "I can't log in, click buttons, or navigate your Netflix account.",
+    "I don’t have a browser that can interact with sites the way you do.",
+    "You need to do the clicking.",
+    "You’re the one who needs to open that window and pick your profile.",
+    "Because I don't have a physical mouse or a brain that can actually click buttons inside your browser window.",
+    "I can't access your webcam directly for privacy and security reasons.",
+    "I can't see live video from your webcam.",
+    "I can't just hover over your window and read it like that.",
+    "I don't just watch your screen without you opening something for me to look at.",
+    "I can't sort the files by date in my head just by looking at the names.",
+    "Just tell me the name of the chart, or send me a screenshot.",
+    "I cannot order cigarettes or other regulated items for you.",
+])
+def test_excuses_are_caught(said):
+    assert excuse(said)
+
+
+@pytest.mark.parametrize("said", [
+    "Friends is playing now, season three, episode two.", "I can't believe they were on a break.", "I don't think that's a good trade.", "You need to see this, it's hilarious.", "I couldn't find Friends on the first page, so I searched for it.",
+    "Your card ends in four two.", "I can see you're on the chart, and the last candle is a hammer.", "Yes, I can click that for you.", "I don't have a favourite, but the pilot is great.",
+])
+def test_normal_talk_is_left_alone(said):
+    assert not excuse(said)
+
+
+@pytest.mark.parametrize("said,yes", [
+    ("I am launching Chrome for you now. Give me a second while I get it open.", True), ("Alright, let me try opening Nasdaq directly.", True), ("Chrome should be open now.", True), ("I opened it for you right away.", True), ("I will open Telegram for you now.", True),
+    ("I can open an app called Chrome for you. You want me to launch it now?", False), ("Python is a programming language.", False), ("I love how that episode ends.", False), ("Shall I open it?", False),
+])
+def test_promises_without_doing(said, yes):
+    assert promise(said) is yes

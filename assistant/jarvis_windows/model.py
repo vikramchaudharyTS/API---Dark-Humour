@@ -77,7 +77,7 @@ class Model:
 
     def __init__(self, brain, step: Step, folder: Path | None, engine: str | Path = ""):
         self._cfg, self._step = brain, step
-        self._files = MODELS.get(brain.local_model, MODELS[DEFAULT])
+        self._files = MODELS.get(brain.local_model.replace(":", "-"), MODELS[DEFAULT])  # older settings say qwen3.5:9b
         self.name = self._files.label
         self._home = (Path(folder) / "model") if folder else Path(".")
         self._engine = Path(engine) if engine else Path(__file__).resolve().parents[1] / "bin" / "engine" / "llama-server.exe"

@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import anthropic
 
 from .sentences import Sentences
 
 MAX_STEPS = 150
 BETAS = ["server-side-fallback-2026-07-01", "compact-2026-01-12"]
+
+
+@dataclass
+class View:
+    """What Jarvis sees while the owner talks: a few words about it, and pictures from old to new."""
+    text: str
+    pictures: list[dict]
 
 
 class BrainError(RuntimeError):
@@ -69,10 +78,12 @@ class ClaudeBrain:
     def warm_up(self) -> None:
         pass
 
-    def run(self, text: str, tell=None, on_tool=lambda name: None) -> str:
+    def run(self, text: str, tell=None, on_tool=lambda name: None, view: View | None = None) -> str:
         """One owner turn. History only ever grows, which preserved thinking requires."""
         start, acted = len(self._messages), False
-        self._messages.append({"role": "user", "content": text})
+        self._messages.append({"role": "user", "content": text if view is None else [
+            {"type": "text", "text": view.text},
+            *({"type": "image", "source": {"type": "base64", "media_type": p["media_type"], "data": p["image"]}} for p in view.pictures), {"type": "text", "text": text}]})
         for _ in range(MAX_STEPS):
             response = self._ask(tell)
             if getattr(response, "container", None):

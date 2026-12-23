@@ -15,8 +15,10 @@ class Files:
         self._cfg = config
 
     def list(self, path: str) -> list[str]:
-        entries = sorted(os.scandir(path), key=lambda e: e.name.casefold())
-        return [f"{e.name}/" if e.is_dir() else f"{e.name}  ({e.stat(follow_symlinks=False).st_size:,} bytes)" for e in entries[:1000]]
+        found = sorted(((e.stat(follow_symlinks=False), e) for e in os.scandir(path)), key=lambda pair: -pair[0].st_mtime)
+        size = lambda n: f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, round(n / 1e3))} KB"
+        lines = [f"{e.name}{'/' if e.is_dir() else ''}  ({time.strftime('%Y-%m-%d %H:%M', time.localtime(s.st_mtime))}{'' if e.is_dir() else ', ' + size(s.st_size)})" for s, e in found[:1000]]
+        return [f"{len(found)} in {path}, the newest first:", *lines]
 
     def read(self, path: str) -> str:
         if os.path.getsize(path) > MAX_READ:
@@ -50,6 +52,24 @@ class Files:
             shutil.copymode(target, temporary)
         os.replace(temporary, target)
         return f"wrote {len(text):,} characters to {path}"
+
+    def move(self, moves: list[dict]) -> str:
+        done, trouble = 0, []
+        for move in moves:
+            start, end = Path(move["from"]), Path(move["to"])
+            if end.is_dir() and end != start:
+                end = end / start.name
+            try:
+                if not os.path.lexists(start):
+                    raise ValueError("it isn't there")
+                if os.path.lexists(end) and not (str(start).casefold() == str(end).casefold()):
+                    raise ValueError("there is already something with that name")
+                end.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(start, end)
+                done += 1
+            except (OSError, ValueError) as err:
+                trouble.append(f"{start.name}: {err}")
+        return f"Moved {done} of {len(moves)}." + (" These stayed where they were:\n" + "\n".join(trouble[:50]) if trouble else "")
 
     def trash(self, path: str) -> str:
         if not os.path.lexists(path):

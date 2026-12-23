@@ -67,6 +67,7 @@ def test_open_url_accepts_only_http_and_https(config, monkeypatch):
         with pytest.raises(ValueError, match="http"):
             comp.open_url(bad)
     opened = []
+    monkeypatch.setattr(computer, "WINDOWS", False)
     monkeypatch.setattr(computer, "_capture", lambda args, *a, **k: opened.append(list(args)) or "")
     assert comp.open_url("https://example.com/x") == "Opened https://example.com/x."
     assert opened[-1][0] in ("xdg-open", "open")  # handed to the OS opener, not run as a shell
@@ -106,6 +107,7 @@ def test_pick_monitor_chooses_the_right_screen():
 
 def test_move_window_guards_bad_input_and_a_single_screen(config, monkeypatch):
     comp = Computer(config)
+    monkeypatch.setattr(computer, "WINDOWS", False)
     with pytest.raises(ValueError, match="where must be one of"):  # rejected before we touch the platform
         comp.move_window("up")
     assert "only works on Windows" in comp.move_window("next")  # honest message on this Linux box
