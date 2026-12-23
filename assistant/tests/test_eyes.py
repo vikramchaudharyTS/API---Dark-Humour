@@ -58,20 +58,22 @@ def until(what, seconds=3):
     return what()
 
 
-def watch(gate, ask, settle, action="eyes.screen", minutes=60, **args):
-    waiting = ask(action, **args)
-    gate.decide(waiting, True, "dashboard", PIN, grant_minutes=minutes)
-    return settle(waiting)
+def watch(gate, action="eyes.screen", **args):
+    return gate.request(action, args, wait=5)
 
 
-def test_nothing_is_seen_without_permission(gate):
+@pytest.mark.parametrize("case", ["locked", "set to ask"])
+def test_nothing_is_seen_while_the_pc_is_locked_or_if_the_owner_wants_to_be_asked(gate, case):
+    if case == "locked":
+        gate.locked = lambda: True
+    else:
+        gate.config.always_ask = ["eyes.camera"]
     assert gate.request("eyes.camera", {}, wait=0)["status"] == "pending"
     assert gate.eyes.source == "" and gate.look() is None
 
 
-@pytest.mark.parametrize("minutes", [0, 60])  # once means: until I say stop
-def test_the_view_stays_on_and_shows_this_very_moment(gate, ask, settle, views, minutes):
-    outcome = watch(gate, ask, settle, which="secondary", minutes=minutes)
+def test_the_view_stays_on_and_shows_this_very_moment(gate, views):
+    outcome = watch(gate, which="secondary")
     assert outcome["status"] == "done" and gate.eyes.source == "secondary"
     time.sleep(0.2)
     views["secondary"].colour = "white"
@@ -81,25 +83,29 @@ def test_the_view_stays_on_and_shows_this_very_moment(gate, ask, settle, views, 
 
 
 def test_stopping_needs_no_pin_and_really_closes_it(gate, ask, settle, views):
-    watch(gate, ask, settle, "eyes.camera")
+    watch(gate, "eyes.camera")
     assert gate.request("eyes.stop", {}, wait=5)["status"] == "done"
     assert gate.look() is None and until(lambda: views["camera"].closed)
 
 
 def test_taking_the_permission_back_closes_the_eyes(gate, ask, settle, views):
-    watch(gate, ask, settle, "eyes.camera")
-    gate.revoke(gate.grants()[0]["id"])
+    gate.config.always_ask = ["eyes.camera"]
+    waiting = ask("eyes.camera")
+    gate.decide(waiting, True, "dashboard", PIN)
+    settle(waiting)
+    assert gate.eyes.source == "camera"
+    gate.stop("dashboard")
     assert until(lambda: gate.eyes.source == "" and views["camera"].closed)
 
 
 def test_stop_everything_closes_the_eyes(gate, ask, settle, views):
-    watch(gate, ask, settle, which="primary")
+    watch(gate, which="primary")
     gate.stop("dashboard")
     assert gate.look() is None and until(lambda: views["primary"].closed)
 
 
 def test_a_view_that_fails_leaves_the_old_one_on(gate, ask, settle, views):
-    watch(gate, ask, settle, which="primary")
+    watch(gate, which="primary")
     views["secondary"].broken = "Windows only shows me one screen."
     outcome = gate.request("eyes.screen", {"which": "secondary"}, wait=5)
     assert outcome["status"] == "failed" and "one screen" in outcome["error"] and gate.eyes.source == "primary"
@@ -147,7 +153,7 @@ def test_locking_the_pc_doesnt_end_the_view(gate, ask, settle, views, monkeypatc
             return super().grab()
     monkeypatch.setattr(module, "_locked", lambda: 3 < Locked.times < 300)
     gate.eyes._views["primary"] = lambda *a: Locked()
-    watch(gate, ask, settle, which="primary")
+    watch(gate, which="primary")
     end = time.time() + 60
     while Locked.times < 310 and time.time() < end:
         time.sleep(0.05)
@@ -165,6 +171,7 @@ def test_updating_switches_the_eyes_and_hands_on(tmp_path):
     (tmp_path / "gate.toml").write_text(new, encoding="utf-8")
     loaded = settings.load(tmp_path)
     assert loaded.screen_enabled and loaded.camera_enabled and upgraded(new) == new
+    assert "asks first" not in upgraded("[camera]                          # let Jarvis watch through the webcam live (he asks first)\nenabled = true\n")
     mine = "[screen]\nenabled = false  # I don't want this\n\n[camera]\nenabled = false\n"
     assert upgraded(mine) == mine
 
@@ -187,7 +194,7 @@ def pictures(request):
 
 def test_he_sees_the_screen_with_everything_you_say(gate, ask, settle, jarvis):
     service, server = jarvis([{"content": "That's a hammer candle."}, {"content": "Now it's green."}, {"content": "Blind again."}])
-    watch(gate, ask, settle, which="primary")
+    watch(gate, which="primary")
     service.handle({"kind": "owner_message", "text": "what is this?"})
     service.handle({"kind": "owner_message", "text": "and now?"})
     assert pictures(server.requests[0]) and "main screen" in str(server.requests[0]["body"]["messages"])
@@ -199,7 +206,7 @@ def test_he_sees_the_screen_with_everything_you_say(gate, ask, settle, jarvis):
 
 def test_a_picture_too_big_for_the_graphics_card_is_left_out(gate, ask, settle, jarvis):
     service, server = jarvis([(500, "failed to process mtmd chunk"), {"content": "I'll go by your words."}])
-    watch(gate, ask, settle, which="primary")
+    watch(gate, which="primary")
     service.handle({"kind": "owner_message", "text": "what is this?"})
     assert [m["text"] for m in gate.store.query("SELECT text FROM outbox WHERE kind='reply'")] == ["I'll go by your words."]
     assert pictures(server.requests[0]) and not pictures(server.requests[1])

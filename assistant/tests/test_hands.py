@@ -118,19 +118,13 @@ def gate(config, desk):
 
 
 @pytest.fixture
-def allowed(gate, ask, settle):
-    """The owner allowed PC control for an hour."""
-    waiting = ask("pc.look")
-    gate.decide(waiting, True, "dashboard", PIN, grant_minutes=60)
-    settle(waiting)
+def allowed(gate):
+    gate.request("pc.look", {}, wait=0)
     return lambda action, **args: gate.request(action, args, wait=0)
 
 
-def test_the_first_time_he_asks_and_then_not_for_an_hour(gate, ask, settle, desk):
-    waiting = ask("pc.open", what="Netflix", browser="chrome")
-    assert desk.did == []
-    gate.decide(waiting, True, "dashboard", PIN, grant_minutes=60)
-    outcome = settle(waiting)
+def test_everyday_things_need_no_permission(gate, desk):
+    outcome = gate.request("pc.open", {"what": "Netflix", "browser": "chrome"}, wait=0)
     assert outcome["status"] == "done" and "unofficial Vikram" in outcome["output"]["text"] and desk.did == [("browse", "https://www.netflix.com", "chrome")]
     for target, then in (("unofficial Vikram", "Continue Watching"), ("Friends", "Resume"), ("Resume", "Now playing Friends")):
         outcome = gate.request("pc.click", {"target": target}, wait=0)
@@ -200,7 +194,9 @@ def test_a_thing_that_isnt_there_says_what_is(allowed):
     assert outcome["status"] == "failed" and "Message general" in outcome["error"]
 
 
-def test_nothing_about_the_screen_leaks_before_permission(gate):
+def test_nothing_about_the_screen_leaks_while_the_pc_is_locked(gate, desk):
+    gate.locked = lambda: True
+    assert gate.request("pc.look", {}, wait=0)["status"] == "pending" and not gate.allowed("shell.run")
     outcome = gate.request("pc.click", {"target": "Settings"}, wait=0)
     assert "Message general" not in str(outcome) and "Slack" not in str(outcome)
 

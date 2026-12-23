@@ -109,13 +109,12 @@ asked = []
 
 
 def owner():
-    """Types the PIN for the first use of the PC, and nothing else."""
+    """Says no to everything he asks for: nothing here is important, so he shouldn't ask at all."""
     while True:
         for row in gate.pending():
             asked.append(row["action"])
             print(f"  he asks: {row['action']}: {row['preview'][:150]!r} {row['why']}", flush=True)
-            yes = row["action"].startswith("pc.") and not row["why"]
-            gate.decide(row["id"], yes, "dashboard", PIN, grant_minutes=480 if yes else 0)
+            gate.decide(row["id"], False, "dashboard")
         time.sleep(0.2)
 
 
@@ -167,7 +166,7 @@ try:
         check("he looked it up", any(row["action"] == "web.search" for row in gate.store.query("SELECT action FROM runs")))
         check("a real answer, not one line", len(answer.split()) > 60)
     print("  he asked for:", asked)
-    check("at most one PIN", len(asked) <= 1)
+    check("he asked for nothing", not asked)
 finally:
     log = (cfg.data_dir / "model" / "brain-engine.log")
     if log.exists():

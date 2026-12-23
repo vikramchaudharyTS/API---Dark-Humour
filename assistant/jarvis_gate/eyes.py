@@ -1,6 +1,6 @@
 """Jarvis's eyes: a live view of the main screen, the second screen or the webcam.
 
-Once the owner has allowed it, the view stays on until they say stop, until the permission runs out,
+The view stays on until the owner says stop, until a permission given for a while runs out,
 or until "Stop everything". Pictures only exist in memory: the newest one and a few from the last
 minute, so Jarvis can also see what just happened. Nothing is recorded.
 """

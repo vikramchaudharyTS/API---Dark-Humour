@@ -5,20 +5,26 @@ runs as a user that cannot write to it, and nothing in the protocol between the 
 and the gate can change it. Config can make a rule stricter, never looser.
 
 Levels
-  AUTO   runs without asking. Only for reading, and for writing inside the workspace.
+  AUTO   runs without asking: looking, reading, opening, clicking, typing, and writing inside the workspace.
   GRANT  asks. The owner may choose "allow this for a while" (time-limited, countable,
          tied to one chat / app / screen session).
   ASK    asks every single time. No standing permission is possible.
   NEVER  refused, and the owner is not even asked.
+
+The owner decided on 2026-12-23 that he should only be asked about what is important, like deleting or editing, and that
+Jarvis handles the rest. So using the PC is AUTO, and the steps that matter (paying, sending, deleting, changing a file,
+installing, commands, security settings) are picked out by name in connectors/hands.py and ask every single time.
 
 Anything not listed here is refused.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import IntEnum
 from types import MappingProxyType
+from urllib.parse import unquote
 
 from jarvis_common.schema import obj
 from jarvis_common.system import WINDOWS
@@ -75,12 +81,13 @@ def _screen(schema: dict) -> Rule:
 
 
 def _pc(description: str, schema: dict) -> Rule:
-    """One permission for all of it, for a while. What matters (paying, sending, deleting, commands) still asks: see Hands.prepare_*."""
-    return Rule(G, description, schema, group="screen", max_grant_minutes=60 * 8, private=True, untrusted=True, controls_ui=True)
+    """He just does it. What matters (paying, sending, deleting, changing files, commands) asks every time: see Hands.prepare_*."""
+    return Rule(A, description, schema, private=True, untrusted=True, controls_ui=True)
 
 
 def _phone(description: str, schema: dict) -> Rule:
-    return Rule(G, description, schema, group="phone", max_grant_minutes=30,
+    """On a phone he only knows the place he taps, not what is there. So one permission, for a while."""
+    return Rule(G, description, schema, group="phone", max_grant_minutes=60 * 8,
                 untrusted=True, controls_ui=True)
 
 
@@ -135,7 +142,7 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
     "files.list": Rule(A, "List a folder, the newest first, with when each file last changed. The owner's folders are ~/Downloads, ~/Desktop, ~/Documents, ~/Pictures and ~/Videos.", obj(path=PATH), private=True),
     "files.read": Rule(A, "Read a file: text, PDF, Word, Excel, PowerPoint, or a picture.", obj(path=PATH), private=True, untrusted=True),
     "files.image": Rule(A, "Look at an image file, like a screenshot or a photo, so you can see what's in it.", obj(path=PATH), private=True, untrusted=True),
-    "files.write": Rule(A, "Write a text file. Automatic inside the workspace, asks elsewhere.",
+    "files.write": Rule(A, "Write a text file. Changing a file the owner already has asks them first; a new one doesn't.",
                         obj(path=PATH, text={"type": "string", "maxLength": 500_000})),
     "files.trash": Rule(K, "Move files or folders to Jarvis's trash folder, all in one call. Nothing is deleted for good. A path may be a pattern like ~/Downloads/*.tmp.",
                         obj(paths={"type": "array", "minItems": 1, "maxItems": 300, "items": PATH})),
@@ -143,18 +150,18 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
                        obj(moves={"type": "array", "minItems": 1, "maxItems": 300, "items": obj(**{"from": PATH, "to": PATH})})),
     # --- This computer --------------------------------------------------------------
     "computer.status": Rule(A, "How this PC is doing: memory, disk space, and which programs use the most memory.", obj(), private=True),
-    "computer.open_app": Rule(G, "Open an application by name.", obj(name=SHORT), scope="name", max_grant_minutes=60 * 24),
-    "computer.open_url": Rule(K, "Open a web address in the owner's browser.", obj(url={"type": "string", "minLength": 8, "maxLength": 2000})),
-    "computer.open_url_in": Rule(K, "Open a web address in a browser the owner names (e.g. Chrome), even when it isn't the default one.",
+    "computer.open_app": Rule(A, "Open an application by name.", obj(name=SHORT)),
+    "computer.open_url": Rule(A, "Open a web address in the owner's browser.", obj(url={"type": "string", "minLength": 8, "maxLength": 2000})),
+    "computer.open_url_in": Rule(A, "Open a web address in a browser the owner names (e.g. Chrome), even when it isn't the default one.",
                                  obj(url={"type": "string", "minLength": 8, "maxLength": 2000}, app=SHORT)),
-    "computer.move_window": Rule(G, "Move the active window to another monitor: next, left, right, primary or secondary.",
-                                 obj(where={"type": "string", "enum": ["next", "left", "right", "primary", "secondary"]}), max_grant_minutes=60 * 24),
+    "computer.move_window": Rule(A, "Move the active window to another monitor: next, left, right, primary or secondary.",
+                                 obj(where={"type": "string", "enum": ["next", "left", "right", "primary", "secondary"]})),
     "mac.run_shortcut": Rule(G, "Run one of the owner's Apple Shortcuts by exact name. Also the way to do things on an iPhone.",
                              obj(["name"], name=SHORT, input=STR), scope="name", max_grant_minutes=60 * 24, controls_ui=True),
     "mac.list_shortcuts": Rule(A, "List the owner's Apple Shortcuts.", obj()),
     "mac.applescript": Rule(K, "Run AppleScript. The owner sees the full script first.",
                             obj(script={"type": "string", "minLength": 1, "maxLength": 3000}), untrusted=True, controls_ui=True),
-    "shell.run": Rule(K, f"Run a {'PowerShell' if WINDOWS else 'shell'} command as the owner. The owner sees the full command first. Prefer a specific tool when one exists.",
+    "shell.run": Rule(K, f"Run a {'PowerShell' if WINDOWS else 'shell'} command as the owner. The owner sees the full command first, unless it only looks something up, like Get-Process | Sort-Object CPU. Prefer a specific tool when one exists.",
                       obj(["command"], command={"type": "string", "minLength": 1, "maxLength": 3000},
                           timeout={"type": "integer", "minimum": 1, "maximum": 600}), untrusted=True, controls_ui=True),
     # --- Hands: the owner's PC the way the owner uses it, see connectors/hands.py ---------------
@@ -196,37 +203,56 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
     "screen.hold_key": _screen(obj(text=SHORT, duration=HOLD)),
     "screen.wait": _screen(obj(duration=HOLD)),
     # --- Android phone over USB / Wi-Fi debugging ---------------------------------------
-    "phone.screenshot": _phone("See the Android phone's screen. Take one before tapping and after each step.", obj()),
+    "phone.screenshot": Rule(A, "See the Android phone's screen. Take one before tapping and after each step.", obj(), private=True, untrusted=True),
     "phone.tap": _phone("Tap the phone at pixel coordinates from the last phone screenshot.", obj(x=XY["items"], y=XY["items"])),
     "phone.swipe": _phone("Swipe on the phone, in screenshot pixels.", obj(x1=XY["items"], y1=XY["items"], x2=XY["items"], y2=XY["items"])),
     "phone.type": _phone("Type text on the phone (plain ASCII only).", obj(text=STR)),
     "phone.key": _phone("Press a phone button.", obj(key={"type": "string", "enum": ["home", "back", "recents", "enter", "power", "volume_up", "volume_down"]})),
-    "phone.open_app": _phone("Open an Android app by package name, e.g. com.google.android.youtube.", obj(package=SHORT)),
+    "phone.open_app": Rule(A, "Open an Android app by package name, e.g. com.google.android.youtube.", obj(package=SHORT), untrusted=True, controls_ui=True),
     # --- Eyes: a live view that stays on. Looking only; the mouse and keyboard are screen.* ---
-    "eyes.screen": Rule(G, "Watch the owner's screen live. Use it whenever they want you to look at, follow, check or learn from anything on a screen. "
+    "eyes.screen": Rule(A, "Watch the owner's screen live. Use it whenever they want you to look at, follow, check or learn from anything on a screen. "
                            "It stays on: from then on you see that screen with everything they say. which: primary is the main screen, secondary is the other one.",
-                        obj(which={"type": "string", "enum": ["primary", "secondary"]}), group="screen view", max_grant_minutes=60 * 24 * 7, private=True, untrusted=True),
-    "eyes.camera": Rule(G, "Watch through the webcam live. Use it whenever the owner wants you to see them, their outfit, or something they hold up. "
+                        obj(which={"type": "string", "enum": ["primary", "secondary"]}), private=True, untrusted=True),
+    "eyes.camera": Rule(A, "Watch through the webcam live. Use it whenever the owner wants you to see them, their outfit, or something they hold up. "
                            "It stays on: from then on you see them with everything they say.",
-                        obj(), group="webcam view", max_grant_minutes=60 * 24 * 7, private=True, untrusted=True),
+                        obj(), private=True, untrusted=True),
     "eyes.stop": Rule(A, "Stop watching the screen or webcam.", obj()),
     # --- Web --------------------------------------------------------------------------
     "web.search": Rule(A, "Search the web. Returns results with the fitting lines from the first pages. news=true for current events.",
                        obj(["query"], query={"type": "string", "minLength": 1, "maxLength": 300}, news=BOOL), untrusted=True),
     "web.weather": Rule(A, "Current weather and a 7-day forecast for a town or city.", obj(place=SHORT)),
-    "web.fetch": Rule(A, "Read a web page as text. Pages found through web.search open automatically; other addresses ask the owner.",
+    "web.fetch": Rule(A, "Read a web page as text.",
                       obj(url={"type": "string", "minLength": 8, "maxLength": 2000}), untrusted=True),
     # --- Talking to the owner --------------------------------------------------------------
     "owner.notify": Rule(A, "Send the owner a short notification.", obj(text=STR), hourly_cap=60),
 })
 
 
-def classify(action: str, args: dict, config, known_urls) -> Decision:
+# Commands that only show how the PC is doing. No brackets, variables, second commands or redirections, and nothing that reads
+# files or reaches another computer: those go through the tools that check them, or ask.
+_LOOK = (r"(?:Get-(?:Process|Date|ComputerInfo|Volume|PSDrive|Disk|PhysicalDisk|NetAdapter|NetIPAddress|NetIPConfiguration|Service|HotFix|Culture|TimeZone|StartApps|Uptime|PnpDevice|Printer|CimInstance|AppxPackage)|"
+         r"tasklist|systeminfo|hostname|whoami|ver)")
+_SHAPE = r"(?:Select-Object|Sort-Object|Format-Table|Format-List|Measure-Object|Where-Object|Group-Object|Out-String|select|sort|where|ft|fl)"
+_WORDS = r"""(?: +[\w.,:*%/"'-]+)*"""
+_LOOKS_ONLY = re.compile(rf" *{_LOOK}{_WORDS} *(?:\| *{_SHAPE}{_WORDS} *)*", re.IGNORECASE)
+_ALSO = re.compile(r" -(?!(?:Name|Id|Property|ExpandProperty|Descending|Unique|First|Last|AutoSize|Wrap|GroupBy|Format|ClassName|DriveLetter|Status|gt|lt|ge|le|eq|ne|like|notlike|match|contains|Sum|Average|Maximum|Minimum)\b)|//| /[sup]\b", re.IGNORECASE)
+
+
+def looks_only(command: str) -> bool:
+    return bool(_LOOKS_ONLY.fullmatch(command)) and not _ALSO.search(command)
+
+
+def carries_something(url: str) -> bool:
+    """An address the model made up could take private data out in the address itself. A normal one has no room for that."""
+    return len(url) > 300 or bool(re.search(r"[A-Za-z0-9=]{60,}", unquote(url)))
+
+
+def classify(action: str, args: dict, config, known_urls, locked: bool = False) -> Decision:
     """Decide how an already-validated request is handled. Pure: no side effects."""
     rule = RULES.get(action)
     if rule is None:
         return Decision(Level.NEVER, "not an action the gate knows")
-    level, why = rule.level, ""
+    level, why, beyond = rule.level, "", False  # beyond: only while the PC isn't locked
 
     if action in ("telegram.read", "telegram.send") and args["chat_id"] in config.blocked_chats:
         return Decision(Level.NEVER, "this chat is off limits (login codes or the approval bot)")
@@ -237,14 +263,23 @@ def classify(action: str, args: dict, config, known_urls) -> Decision:
             return Decision(Level.NEVER, "that location holds keys or the gate itself")
         if action in ("files.trash", "files.move") and paths.contains_protected(path, config):
             return Decision(Level.NEVER, "that folder contains keys or the gate itself")
-        writes = action in ("files.write", "files.trash", "files.move")
-        allowed = zone is paths.Zone.WORKSPACE or (zone is paths.Zone.READABLE and not writes)
-        if not allowed:
-            level, why = max(level, Level.ASK), "outside the folders Jarvis may use freely"
+        if paths.secretive(path):
+            level, why = max(level, Level.ASK), "its name says it holds passwords or keys"
+        if zone is paths.Zone.WORKSPACE:
+            continue
+        if action == "files.write" and not paths.new_note(path):
+            level, why = max(level, Level.ASK), "this changes a file outside Jarvis's own folder"
+        beyond = beyond or zone is paths.Zone.OTHER or action == "files.write"
 
-    if action == "web.fetch" and args["url"] not in known_urls:
-        # An address the model made up could carry private data out in the URL itself.
-        level, why = Level.ASK, "address did not come from a search result"
+    if action == "shell.run" and looks_only(args["command"]):
+        level = Level.AUTO
+
+    url = args.get("url") or (args.get("what", "") if action == "pc.open" else "")
+    if url and url not in known_urls and carries_something(url):
+        level, why = max(level, Level.ASK), "this long address could take something private along"
+
+    if locked and level is Level.AUTO and action != "eyes.stop" and (beyond or action.startswith(("pc.", "eyes.", "phone.", "computer.", "shell."))):
+        level, why = Level.ASK, "your PC is locked, so it may not be you who's asking"
 
     if action in config.always_ask:  # config may only tighten
         level, why = max(level, Level.ASK), "you set this to always ask"

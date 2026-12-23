@@ -133,7 +133,7 @@ body.asking #words,body.asking #dock,body.gated #words,body.gated #dock{opacity:
 <aside id="side" aria-label="Details">
   <div id="tabs" role="tablist"><button role="tab" data-p="log">Conversation</button><button role="tab" data-p="did">Activity</button><button role="tab" data-p="set">Settings</button><button id="shut" class="round" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="page" id="log"></div>
-  <div class="page" id="did" hidden><h3>Allowed for now</h3><p class="note" id="nogrants">Nothing. Jarvis asks every time.</p><div id="grants"></div><h3>What Jarvis did</h3><div id="audit" style="display:grid;gap:10px"></div></div>
+  <div class="page" id="did" hidden><h3>Allowed for now</h3><p class="note" id="nogrants">Nothing extra. He does everyday things by himself, and asks you every time about what matters.</p><div id="grants"></div><h3>What Jarvis did</h3><div id="audit" style="display:grid;gap:10px"></div></div>
   <div class="page" id="set" hidden>
     <h3>Voice</h3><div id="voices" role="radiogroup" aria-label="Voice" style="display:grid;gap:7px"></div>
     <h3>Listening</h3>
@@ -182,7 +182,7 @@ function card(p){
     const see=p.grant_group.endsWith('view'),what=see?'this whenever I ask,':p.grant_group?(p.grant_group==='screen'?'PC':p.grant_group)+' control':'this, to the same target';
     choice.append(new Option(see?'This time, until I say stop':'Just this once',0));
     for(const m of [10,30,60,480,1440,10080])if(m<=p.grant_minutes)choice.append(new Option(`Allow ${what} for ${span(m)}`,m));
-    if(p.grant_group==='screen'){choice.options[0].text='Just this step';choice.value=60}
+    if(p.grant_group){choice.options[0].text='Just this step';choice.value=480}
     box.append(choice);
   }
   const pin=make('input','field');pin.type='password';pin.autocomplete='off';pin.placeholder='Your PIN';pin.setAttribute('aria-label','Your PIN');

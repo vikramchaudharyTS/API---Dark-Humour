@@ -24,14 +24,14 @@ api_hash = ""
 enabled = false
 audited = false                   # true once Google has approved your API project; until then uploads stay locked private
 
-[screen]                          # let Jarvis watch your screens live, and use the mouse and keyboard (he asks first)
+[screen]                          # let Jarvis watch your screens live, and use the mouse and keyboard
 enabled = true
 
 [phone]                           # Android with USB debugging on
 enabled = false
 serial = ""                       # only needed with several devices (adb devices)
 
-[camera]                          # let Jarvis watch through the webcam live (he asks first)
+[camera]                          # let Jarvis watch through the webcam live
 enabled = true
 
 [video]

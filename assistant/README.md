@@ -17,11 +17,11 @@ The brain can only send requests to the gate. There is no "approve" command on t
 | Telegram | Read and summarise unread chats | Send as you |
 | YouTube | Stats and analytics | Upload, schedule, edit titles (one approval per batch) |
 | Video | Transcribe, even out sound, cut silence, make captioned Shorts | |
-| Files | Read allowed folders, write in its workspace | Everything else, and moving to trash |
-| Computer | Stop watching | Watch a screen or the webcam live, click, type and open things in any app (one PIN for up to 8 hours), commands, Shortcuts, AppleScript |
-| Android | | See the screen, tap, type, open apps |
+| Files | Read your files, make new text files | Change, move, rename or delete files, open files with passwords or keys in their name |
+| Computer | Watch a screen or the webcam live, click, type, scroll and open things in any app, look up how the PC is doing | Pay, order, send, post, delete, save over an existing file, install, security settings, commands, Shortcuts, AppleScript |
+| Android | See the screen, open apps | Tap, swipe and type (one PIN for up to 8 hours) |
 | iPhone | | Only through Apple Shortcuts you've made |
-| Web | Search, weather, open found pages | Open any other address |
+| Web | Search, weather, open pages | Open a very long address that could take something private along |
 
 It also takes messages by voice, by dashboard and through your own Telegram bot, remembers facts, watches Telegram and runs daily tasks.
 The complete rule list is `jarvis_gate/policy.py`. Anything not on it is refused.
@@ -57,7 +57,11 @@ The cross only hides the window. The icon near the clock (maybe behind the ^ arr
 | "Put the PDFs in one folder", "throw away the old installers" | He shows you the full list of files first. Your PIN approves the whole list once. What he throws away goes to a dated folder you can get it back from |
 | "Close the Slack tab", "open the Bluetooth settings", "what's using my memory?" | He closes only that tab, opens that page of Windows Settings, and tells you which programs use the most |
 
-The first time he uses the PC he asks for your PIN once, and you choose for how long (up to 8 hours). Paying, ordering, sending, posting, deleting, installing and commands still ask every time, by the real name of the button under the mouse. So does everything that could start a program or run a command: the start menu, a terminal, an installer, a security setting. It can't recognise every button in every language, so keep an eye on him the first few times on a page about money. Turn it all off with `[screen]` and `[camera]` in `gate.toml`.
+He just does everyday things: opening, looking, clicking, typing, searching. He asks for your PIN every time before he pays, orders, sends, posts, deletes, moves or renames files, saves over a file you already have, installs something, runs a command or changes a security setting. He goes by the real name of the button under the mouse. While the PC is locked he uses nothing on it without you.
+
+Anyone in the room can ask him to open or look at something while the PC is unlocked. If you want to be asked for more, add it to `always_ask` in `gate.toml`, for example `always_ask = ["eyes.camera", "pc.open"]`.
+
+ It can't recognise every button in every language, so keep an eye on him the first few times on a page about money. Turn it all off with `[screen]` and `[camera]` in `gate.toml`.
 
 What he can't do: see a film in a protected player (Windows gives him a black picture there; the buttons work), or control programs that run as administrator.
 
@@ -153,9 +157,9 @@ see its approval bot, or read your keys. One-tap approval turns itself off when 
 It doesn't:
 - **A yes is a yes.** An approved command, script or screen session can do whatever you can do. Read before approving, and don't approve what you don't understand.
 - **On Windows, an approved command can also reach the gate's own data**: your settings, logins and the stored permissions. It still can't change the code. On a Mac a sandbox blocks this. So never approve a command that mentions `JarvisGate`.
-- **Screen control is the riskiest switch.** During it, Jarvis can press anything on screen, including in apps where you're logged in. Buttons that pay, send or delete ask again, but he goes by their names, and a badly named button can slip through.
+- **Screen control is the riskiest switch.** It is always on. Jarvis can press anything on screen, including in apps where you're logged in. Buttons that pay, send or delete ask again, but he goes by their names, and a badly named button can slip through.
 - **Don't save the PIN in a browser.** Autofill would fill it in for Jarvis too.
-- **Messages can try to trick it.** Treat a strange request as a warning sign, even if Jarvis explains it nicely.
+- **Messages and web pages can try to trick it.** He reads your files and opens pages without asking, so a page that fools him could learn small pieces of what he read. Treat a strange request as a warning sign, even if Jarvis explains it nicely.
 
 `Stop everything` in the dashboard or `/stop` to the bot refuses all requests and removes all standing permissions. Resuming needs the PIN.
 

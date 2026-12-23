@@ -31,7 +31,7 @@ enabled = false
 enabled = false
 serial = ""                       # only needed with several devices (adb devices)
 
-[camera]                          # let Jarvis watch through the webcam live (he asks first)
+[camera]                          # let Jarvis watch through the webcam live
 enabled = false
 
 [video]

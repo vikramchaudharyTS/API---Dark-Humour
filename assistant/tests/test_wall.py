@@ -155,7 +155,7 @@ def test_opening_an_uninstaller(gate, asks, monkeypatch):
     assert asks("pc.open", what="Uninstall 7-Zip") and asks("pc.open", what="unins") and not asks("pc.open", what="Spotify")
 
 
-@pytest.mark.parametrize("words", "Allow|Run|Run anyway|Enable content|Change password|Complete purchase|Make payment|Confirm|₹499 Pay|Rent ₹120|Schedule send|Move to Bin|Turn off|भेजें|हटाएं|Jetzt kaufen|Pagar ahora".split("|"))
+@pytest.mark.parametrize("words", "Allow|Run|Run anyway|Enable content|Change password|Complete purchase|Make payment|Confirm|₹499 Pay|Rent ₹120|Schedule send|Move to Bin|भेजें|हटाएं|Jetzt kaufen|Pagar ahora".split("|"))
 def test_names_that_matter(words):
     assert matters(words)
 

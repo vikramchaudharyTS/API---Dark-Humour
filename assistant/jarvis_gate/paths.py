@@ -4,6 +4,7 @@ symlinks can't be used to walk out of an allowed folder."""
 from __future__ import annotations
 
 import os
+import re
 from enum import Enum
 from fnmatch import fnmatch
 from pathlib import Path
@@ -74,6 +75,22 @@ def zone(path: Path, config) -> Zone:
     if any(_inside(path, _moved(root)) for root in config.readable_roots):
         return Zone.READABLE
     return Zone.OTHER
+
+
+_SECRET = re.compile(r"pass(?:word|wd|code|phrase)|\bpins?\b|(?:seed|recovery|backup|private|secret|api|access)[ _-]?(?:phrase|codes?|keys?|words)|credential|\bsecrets?\b|^id_(?:rsa|dsa|ecdsa|ed25519)|"
+                     r"\.(?:kdbx?|pem|key|pfx|p12|ppk|ovpn|wallet|keystore|jks)$", re.IGNORECASE)
+
+
+def secretive(path: Path) -> bool:
+    """A list of passwords or a key, going by its name."""
+    return bool(_SECRET.search(path.name.replace("_", " ") if not path.name.startswith("id_") else path.name))
+
+
+def new_note(path: Path) -> bool:
+    """A new, harmless text file in one of the owner's own folders: writing it changes nothing they have."""
+    home = Path(os.path.realpath(Path.home()))
+    return (path.suffix.casefold() in (".txt", ".md", ".csv", ".srt", ".vtt") and _inside(path, home) and not path.exists() and path.parent.is_dir()
+            and not any(part.startswith(".") for part in path.relative_to(home).parts))
 
 
 def contains_protected(path: Path, config) -> bool:

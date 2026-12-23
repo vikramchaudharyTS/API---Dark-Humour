@@ -28,6 +28,7 @@ from .policy import RULES, Decision, Level, classify
 from .store import Store, canonical, digest
 
 MAX_PENDING = 25
+ASIDE = 180  # seconds that he leaves the screen alone after asking for permission
 
 
 def _named(group: str) -> str:
@@ -69,6 +70,7 @@ class Gate:
         self.turn = 0  # goes up when the owner interrupts; answers that belong to an older turn stop
         self.last_via = ""  # where the owner last talked to Jarvis: dashboard, telegram or voice
         self.eyes = None  # the live view, see eyes.py
+        self.locked = lambda: False  # is the PC locked right now? filled in by app.py
         self.talking = lambda: False  # is the owner saying something right now? filled in by the desktop app
         self._results: dict[str, dict] = {}
         self._ui_lock = threading.Lock()
@@ -107,21 +109,22 @@ class Gate:
             raise Refused(f"{action.split('.')[0]} is not switched on in the gate's settings")
         validate(args, rule.schema)
         args = paths.absolutise(action, args, self.config)
-        known = {r["url"] for r in self.store.query("SELECT url FROM urls WHERE url=?", args.get("url", ""))}
-        decision = classify(action, args, self.config, known)
+        known = {r["url"] for r in self.store.query("SELECT url FROM urls WHERE url=?", args.get("url") or args.get("what", ""))}
+        decision = classify(action, args, self.config, known, self.locked())
         if decision.level is Level.NEVER:
             raise Refused(decision.why)
         self._check_rate(action, rule)
-        if rule.controls_ui and self.pending() and decision.level is Level.GRANT and self._grant_for(action, rule, args):
-            raise Refused("screen and phone control are paused while an approval is waiting for the owner")
+        if rule.controls_ui and self._free(decision, action, rule, args) and any(row["created"] > time.time() - ASIDE for row in self.pending()):
+            # The owner may be typing the PIN right now: another window must not come to the front and get it.
+            raise Refused("the owner is being asked for permission right now, so keep off the screen; wait for their answer")
         if action in self.prepare:
-            allowed = self._grant_for(action, rule, args)
+            allowed = self._free(decision, action, rule, args)
             try:
                 with self._ui_lock:
                     args, why = self.prepare[action](**args)
             except (ValueError, RuntimeError, OSError) as err:
                 # What's on the screen is only for Jarvis once the owner has allowed it.
-                return {"status": "failed", "error": str(err)[:9000] if allowed else "look at the screen first", "untrusted": rule.untrusted}
+                return {"status": "failed", "error": str(err)[:9000] if allowed else "the PC is locked, so the owner has to unlock it first" if self.locked() else "look at the screen first", "untrusted": rule.untrusted}
             if why:
                 decision = Decision(Level.ASK, why)
 
@@ -136,6 +139,10 @@ class Gate:
                 self.store.audit("granted", id=request_id, action=action, args=self._short(args), grant=grant["id"])
                 return self._execute(request_id, action, args, record=False)
         return self._ask(request_id, action, args, str(reason)[:500], decision, wait)
+
+    def _free(self, decision, action, rule, args) -> bool:
+        """Nothing has to be asked for this, or it was allowed for a while."""
+        return decision.level is Level.AUTO or decision.level is Level.GRANT and self._grant_for(action, rule, args) is not None
 
     def _check_rate(self, action, rule) -> None:
         if not rule.hourly_cap:
@@ -285,8 +292,8 @@ class Gate:
         return any(g["target"] in pressing for g in self.grants())
 
     def allowed(self, action: str) -> bool:
-        """Does a standing permission cover this right now? Only for actions that aren't tied to one target."""
-        return not self.paused and action not in self.config.always_ask and self._grant_for(action, RULES[action], {}) is not None
+        """May he do this right now without asking? Only for actions that aren't tied to one target."""
+        return not self.paused and action not in self.config.always_ask and (RULES[action].level is Level.AUTO or self._grant_for(action, RULES[action], {}) is not None)
 
     # ------------------------------------------------------------------ stop / resume
     def stop(self, via: str) -> None:

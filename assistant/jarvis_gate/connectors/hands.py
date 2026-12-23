@@ -28,20 +28,24 @@ MAX_THINGS, MAX_TEXT = 90, 6500
 
 # A button that starts like this does something that is hard to take back.
 _FIRST = r"(?:(?:yes|ok|okay|please|now|and|confirm|continue|agree|accept|proceed|go|to|&|,|-|–|i|ill|slide|swipe|tap|click|review)\W+)*"
-IMPORTANT = re.compile(rf"\W*{_FIRST}(?:buy|pay|purchase|order(?! (?:history|status|details|summary|by|again)\b)|place (?:\w+ ){{0,2}}order|check ?out|book(?:$| (?:now|it|a|an|the|tickets?|seats?|ride|appointment))|"
-                       r"subscribe|start (?:\w+ )?(?:membership|subscription|trial)|donate|tip|bid|invest|trade|sell|(?:go )?(?:long|short)$|withdraw|deposit|transfer|top up|recharge|add money|"
-                       r"send|submit|post$|post (?:now|it|comment|reply|tweet|all)|publish|upload|tweet$|reply$|comment$|forward$|share (?:now|post|to|with)|go live|call$|(?:voice|video|start) call|dial|invite|"
-                       r"delete|remove|erase|wipe|format|clear (?:all|data|history|browsing)|empty|discard|dont save|reset|factory|uninstall|install|run as|"
+IMPORTANT = re.compile(rf"\W*{_FIRST}(?:buy|pay|purchase|order(?! (?:book|history|status|details|summary|by|again)\b)|place (?:\w+ ){{0,2}}order|book(?:$| (?:now|it|a|an|the|tickets?|seats?|ride|appointment))|"
+                       r"subscribe (?:now|for|and)|start (?:\w+ )?(?:membership|subscription|trial)|donate|tip|bid|invest|trade now|sell|(?:go )?(?:long|short)$|withdraw|deposit|transfer|top up|recharge|add money|"
+                       r"send|submit|post$|post (?:now|it|comment|reply|tweet|all)|publish|upload|tweet$|share (?:now|post)|go live|call$|(?:voice|video|start) call|dial|"
+                       r"delete|remove|erase|wipe|format (?:disk|drive|card|usb|this|partition)|clear (?:all|data|history|browsing)|empty|discard|dont save|reset (?:pc|this pc|password|everything|all|account|settings|to factory|device|windows)|factory|uninstall|install|run as|"
                        r"deactivate|close (?:my )?account|cancel (?:my )?(?:order|subscription|membership|plan|account)|sign (?:contract|document)|authori[sz]e|grant|approve|"
-                       r"shut ?down|restart|turn off (?:defender|protection|firewall|security)|disable (?:defender|protection|firewall|security))\b", re.IGNORECASE)
-MONEY = re.compile(r"\b(?:check ?out|payments?|pay\.|billing|net ?banking|paypal|razorpay|stripe|paytm|phonepe|upi|place your order|bank)\b", re.IGNORECASE)
+                       r"shut ?down|restart (?:now|pc|computer|windows|anyway|and)|turn off (?:defender|protection|firewall|security)|disable (?:defender|protection|firewall|security))\b", re.IGNORECASE)
+# A page where paying is the next step: by its title, or by its address. "Bank Nifty" or "How UPI works" aren't.
+MONEY = re.compile(r"\b(?:check ?out|(?:secure |make |your )?payment$|payment (?:options|method|details|page|gateway)|place your order|complete your (?:order|purchase|payment)|net ?banking)\b", re.IGNORECASE)
+MONEY_AT = re.compile(r"(?:^|[./?=&_-])(?:check-?out|payments?|pay|billing|netbanking|paypal|razorpay|stripe|paytm|phonepe|\w*bank)(?=[./?=&_-]|$)", re.IGNORECASE)
+GOES_ON = re.compile(r"(?:continue|next|proceed|confirm|done|ok|okay|yes|complete|finish|agree|accept|use this|place|review|start|go|verify|authenticate|make)\b|.*(?:\d|\b(?:pay|order|buy|purchase|book|subscribe|donate)\b)")  # on such a page, a button like this may be the last one before the money goes
 MESSAGE = re.compile(r"\b(?:message|reply|comment|post|tweet|whats happening|mail|chat|say something|send)\b", re.IGNORECASE)
 COMMANDS = {"cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "openconsole", "conhost", "wsl", "bash", "mintty", "regedit", "putty", "taskschd", "mmc"}
 COMMAND = re.compile(r"\b(?:powershell|pwsh|cmd(?:\.exe)?(?: |$)|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|msiexec|javascript:|reg (?:add|delete))", re.IGNORECASE)
 # Files that only show or play something. Opening anything else may run it, so that asks.
 QUIET = {".pdf", ".txt", ".md", ".csv", ".log", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".jfif", ".heic", ".avif", ".tif", ".tiff",
-         ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".psd", ".aep", ".prproj", ".zip"}
-_ENDINGS = QUIET - {".md", ".mov", ".zip"} | {".xls", ".xlsm", ".doc", ".docm", ".ppt", ".rtf", ".jfif", ".rar", ".7z", ".exe", ".msi", ".html", ".json"}  # those three are also endings of websites
+         ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".psd", ".aep", ".prproj", ".zip",
+         ".xls", ".doc", ".ppt", ".rtf", ".html", ".htm", ".json", ".xml", ".srt", ".vtt", ".svg", ".ico", ".rar", ".7z", ".3gp", ".wmv", ".wma", ".opus", ".flv", ".mpg", ".mpeg", ".ts", ".ai", ".indd", ".fig", ".blend", ".ics", ".vcf"}
+_ENDINGS = QUIET - {".md", ".mov", ".zip", ".ai", ".ts", ".fig", ".ico"} | {".xls", ".xlsm", ".doc", ".docm", ".ppt", ".rtf", ".jfif", ".rar", ".7z", ".exe", ".msi", ".html", ".json"}  # those are also endings of websites
 A_FILE = re.compile(rf"(?:[a-z]:[\\/]|[~.]?[\\/]).*|[^/:]+(?:{'|'.join(re.escape(e) for e in _ENDINGS)})", re.IGNORECASE)
 SETTINGS = {"bluetooth": "bluetooth", "wi ?fi|internet": "network-wifi", "vpn": "network-vpn", "night": "nightlight", "bright|display|screen|resolution|monitor": "display", "dark|light|color|colour|theme": "colors",
             "sound|audio|speaker|microphone": "sound", "storage|disk": "storagesense", "update": "windowsupdate", "battery|power|sleep": "powersleep", "notif": "notifications", "printer": "printers",
@@ -49,6 +53,12 @@ SETTINGS = {"bluetooth": "bluetooth", "wi ?fi|internet": "network-wifi", "vpn": 
 BIN = re.compile(r"\b(?:recycle bin|bin|trash|rubbish|garbage)\b", re.IGNORECASE)
 ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)+[a-z]{2,24}(?::\d+)?(?:[/?#]\S*)?|https?://\S+", re.IGNORECASE)
 PLACE = re.compile(r"\W*(\d{1,4})\s*[,;/ ]\s*(\d{1,4})\W*")
+SAFETY = re.compile(r"\b(?:security|verification|two.?(?:step|factor)|2.?(?:step|factor|sv|fa)|passwords?|passkeys?|sign.?in|log.?in|protection|firewall|antivirus|recovery)\b", re.IGNORECASE)
+MAIL = {"mail.google.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com", "mail.yahoo.com", "mail.proton.me", "outlook", "olk", "thunderbird"}  # there, enter only starts a new line; Send and ctrl+enter are what sends
+MAIL_BODY = re.compile(r"\W*(?:message body|body|(?:add a )?subject|(?:to|cc|bcc)(?: recipients)?\W*$)", re.IGNORECASE)
+FORM = re.compile(r"\b(?:e-?mail|phone|user ?name|password|code|otp|name|title|link|url|address|emoji|gif|go to|jump to|find|filter)\b", re.IGNORECASE)
+AI = {"chatgpt.com", "chat.openai.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com", "www.perplexity.ai", "perplexity.ai", "grok.com", "chat.deepseek.com"}  # nobody gets a message there
+NEW_FILE = re.compile(r"^\W*(?:untitled|new |document ?\d|book ?\d|presentation ?\d|unbenannt|sans titre|sin título)", re.IGNORECASE)
 # Where enter starts whatever was typed, places with a command line inside another app, and apps where enter (or alt+s) sends.
 STARTERS = {"explorer", "searchhost", "searchapp", "searchui", "startmenuexperiencehost", "shellexperiencehost"}
 MENUS = STARTERS - {"explorer", "shellexperiencehost"}  # the start menu; pc_open starts apps without it
@@ -61,7 +71,7 @@ ANSWER = re.compile(r"(?:yes(?: to all)?|ok|okay|continue|proceed|allow|next|rep
 WARNS = re.compile(r"\b(?:delete|permanently|recycle|remove|erase|format|overwrite|replace|uninstall|install|pay|purchase|restart|shut down|reset|registry|changes to (?:your|this) (?:device|computer|pc))\b", re.IGNORECASE)
 FOREIGN = re.compile(r"भुगतान|खरीद|भेज|हटा|मिटा|ऑर्डर|\b(?:kaufen|bezahlen|senden|löschen|bestellen|pagar|comprar|enviar|eliminar|borrar|acheter|payer|envoyer|supprimer|acquista|paga|invia|elimina)\b", re.IGNORECASE)
 PROGRAM_FILE = re.compile(r"\.(?:exe|msi|msix|appx|bat|cmd|ps1|vbs|vbe|wsf|hta|scr|pif|cpl|reg|jar|lnk|iso|img|docm|xlsm|pptm)\b", re.IGNORECASE)
-MORE = re.compile(r"(?:allow(?: access| once| this)?|confirm|run|run anyway|paste anyway|enable (?:content|macros)|save (?:changes|settings)|change password|turn (?:on|off)|(?:complete|confirm|make) (?:purchase|order|payment)|"
+MORE = re.compile(r"(?:allow(?: access| once| this)?|confirm|run|run anyway|paste anyway|enable (?:content|macros)|save (?:changes|settings)|change password|(?:complete|confirm|make) (?:purchase|order|payment)|"
                   r"schedule send|move to (?:trash|bin|recycle bin)|(?:rs |inr )?[\d ]+ (?:pay|buy|rent)|rent(?: [\d ]+)?)", re.IGNORECASE)
 ALIAS = {"control": "ctrl", "windows": "win", "super": "win", "cmd": "win", "return": "enter", "del": "delete"}
 SAYS = "This one matters, so I ask every time: "
@@ -161,6 +171,7 @@ class Hands:
         self._window: Window | None = None
         self._things: list[Thing] = []
         self._area, self._seen = (0, 0, 1, 1), 0.0
+        self._draft = None  # the page where he typed something that isn't sent yet
 
     # --- seeing ----------------------------------------------------------------------------
     def _front(self, title: str = "") -> Window:
@@ -300,15 +311,46 @@ class Hands:
         window = self._window
         if thing and pressing and matters(thing.words, thing.kind):
             return SAYS + f"“{_short(thing.words, 60)}”."
-        if pressing and MONEY.search(f"{window.title} {self._address(window, self._things)}") and (thing is None or thing.kind in ("button", "link", "item", "thing", "text", "menu item")):
-            return SAYS + "this page is about paying."
         words = _plain(thing.words) if thing and pressing else ""
+        if pressing and (thing is None or not words or GOES_ON.match(words) and thing.kind in ("button", "link", "thing", "text", "menu item")) and self._paying():
+            return SAYS + "this page is about paying."
+        if words in ("reply", "comment", "forward", "reply all", "add comment") and thing.kind != "field" and (
+                self._draft == (window.handle, _parts(window.title)) or any(t.kind == "field" and t.value and MESSAGE.search(t.words) for t in self._things)):
+            return SAYS + "this sends what is typed there."
+        if words == "restart" and window.program not in PROGRAMS or words in ("sign out", "log off", "hibernate") and window.program in STARTERS:
+            return SAYS + "this closes everything on your PC."
+        if words == "cut" and window.program == "explorer":
+            return SAYS + "this is the start of moving a file."
+        if re.match(r"(?:turn|switch) (?:on|off)|disable|enable", words) and SAFETY.search(window.title):
+            return SAYS + "this changes how safe your account is."
+        if words in ("save", "save all", "save file") and self._changes_a_file():
+            return SAYS + "this writes your changes over the file you already have."
         if words and thing.kind in ("button", "checkbox", "choice", "dropdown", "slider") and words not in ("back", "close", "minimize", "maximize", "restore") \
                 and (CONTROL.match(window.title) or re.match(r"\W*settings\b", window.title, re.IGNORECASE) and RISKY_SETTING.search(words)):
             return SAYS + "this changes how safe your PC is."
         if ANSWER.fullmatch(words):
             return self._warning()
         return ""
+
+    def _paying(self) -> bool:
+        address = re.sub(r"^\w+://", "", self._address(self._window, self._things))
+        host, slash, page = address.partition("/")
+        return bool(MONEY.search(_parts(self._window.title)[0]) or MONEY.search(self._window.title) or MONEY_AT.search(host + slash + page.partition("?")[0]))
+
+    def _changes_a_file(self) -> bool:
+        """Saving in a program that shows a file which exists already. In a browser, and for something new, saving changes nothing."""
+        window = self._window
+        return window.program not in PROGRAMS and window.kind != "#32770" and window.program not in STARTERS and not NEW_FILE.search(window.title)
+
+    def _an_app(self, words: str) -> bool:
+        """Is this the name of one installed program, and not of something that was just downloaded?"""
+        words = re.sub(r"[,.]? *(?:app|desktop app|system|shortcut|pinned|recommended|run command)\W*$", "", words.strip(), flags=re.IGNORECASE)
+        try:
+            name = pick_app(words, self._apps.installed())["Name"]
+        except (ValueError, OSError, RuntimeError):
+            return False
+        # Only from its start: "setup" fits "Printer Setup", but Windows may as well start the setup that was just downloaded.
+        return len(words) > 2 and _plain(name).startswith(_plain(words)) and not matters(name) and not COMMAND.search(name) and _plain(name) not in ("command prompt", "terminal", "run", "registry editor") and "powershell" not in name.casefold()
 
     def _warning(self) -> str:
         """Yes, OK and Continue say little. What matters is what the window asks."""
@@ -323,23 +365,62 @@ class Hands:
                 or enter and window.program in EDITORS and (where is None or not where.words):
             return SAYS + "this can run a command on your PC."
         field = where is None or where.kind in ("field", "thing")
-        if enter and field and window.program in STARTERS and not (window.program == "explorer" and _searching(where)):
-            return SAYS + "this can start a program on your PC."
+        if text and not enter and window.program == "explorer" and where and where.kind == "field" and not _searching(where) and "address" not in where.words.casefold() \
+                and not re.match(r"new (?:folder|text document)", there, re.IGNORECASE):
+            return SAYS + "this gives something another name."
+        if enter and field and window.program in STARTERS and re.match(r"new folder", there, re.IGNORECASE) and window.program == "explorer":
+            return ""
+        # Typing also works with a file or a search result selected: it goes to the one with that name, and enter starts it.
+        if enter and (field or text) and window.program in STARTERS and not (window.program == "explorer" and _searching(where)):
+            typed = (there + text).strip()
+            if not (self._an_app(text or there) if window.program in MENUS else where and "address" in where.words.casefold() and self._a_folder(typed, text)):
+                return SAYS + "this can start a program on your PC, or give something another name."
+            return ""
         if enter and re.match(r"\s*(?:[\\/]{2}|file:)", there + text, re.IGNORECASE):
             return SAYS + "this connects to another computer."
         if enter and "\t" in text and window.program != "excel":
             return SAYS + "this goes to another field or button and presses enter there."
-        if enter and field and not _searching(where) and (where and MESSAGE.search(where.words) or CHATS.search(window.title) and not (where and "address" in where.words.casefold())):
+        if enter and field and not _searching(where) and self._sends(where):
             return SAYS + "this sends what I typed."
         return self._why(where, pressing=False) or (self._why(None) if enter and not _searching(where) else "")
 
+    def _sends(self, where: Thing | None) -> bool:
+        """Does enter send it to someone?"""
+        words, title, program = where.words if where else "", self._window.title, self._window.program
+        host = re.sub(r"^\w+://", "", self._address(self._window, self._things)).partition("/")[0].casefold()
+        if program in PROGRAMS and host in AI:
+            return False
+        if (host in MAIL if program in PROGRAMS else program in MAIL) and MAIL_BODY.match(words):
+            return False
+        return bool(MESSAGE.search(words) or CHATS.search(f"{title} {program}") and not FORM.search(words))
+
+    @staticmethod
+    def _a_folder(*typed: str) -> bool:
+        """An address in File Explorer that is a folder, so nothing starts."""
+        for path in typed:
+            path = os.path.expandvars(path.strip().strip('"'))
+            if path.casefold() in ("downloads", "documents", "desktop", "pictures", "music", "videos", "this pc", "home") or re.match(r"[a-z]:[\\/]", path, re.IGNORECASE) and os.path.isdir(path):
+                return True
+        return False
+
     def _opens(self, thing: Thing | None, twice: bool) -> str:
         """Does this open something that can run? File Explorer often hides the ending, so look in the folder itself."""
-        risky = bool(thing and (PROGRAM_FILE.search(thing.words) or self._window.program in MENUS and thing.kind != "field"))
+        risky = bool(thing and (PROGRAM_FILE.search(thing.words) or self._window.program in MENUS and thing.kind != "field" and not self._an_app(thing.words)
+                                and not re.fullmatch(r"(?:show )?all(?: apps)?|back|power|sleep|lock|more|search|close|apps|pinned|recommended", _plain(thing.words))))
         if thing and twice and not risky and self._window.program == "explorer" and thing.kind == "item":
             files = [f for folder in self._desk.folders() if folder.handle == self._window.handle for f in folder.files if thing.words in (f.name, Path(f.name).stem)]
-            risky = not files or any(not f.folder and Path(f.name).suffix.casefold() not in QUIET for f in files)
+            risky = any(not f.folder and Path(f.name).suffix.casefold() not in QUIET for f in files) if files else not self._on_the_desktop(thing.words)
         return SAYS + "opening this can run something on your PC." if risky else ""
+
+    def _on_the_desktop(self, words: str) -> bool:
+        """A folder, a file that only shows something, or the shortcut of an installed app. By its real name: "invoice.pdf" may be invoice.pdf.exe."""
+        home, kinds = Path.home(), set()
+        for folder in (home / "Desktop", home / "OneDrive/Desktop", Path("C:/Users/Public/Desktop")):
+            try:
+                kinds |= {"folder" if f.is_dir() else f.suffix.casefold() for f in folder.iterdir() if words in (f.name, f.stem)}
+            except OSError:
+                pass
+        return bool(kinds) and all(kind == "folder" or kind in QUIET or kind == ".lnk" and self._an_app(words) for kind in kinds)
 
     def _now(self, thing: Thing) -> tuple[Thing, Thing | None]:
         """The page may have changed since the last look. Judge what is there now, not what was."""
@@ -384,6 +465,10 @@ class Hands:
             why = SAYS + "this can delete something."
         elif CHATS.search(f"{self._window.title} {program}") and pressed in ({"alt", "s"}, {"ctrl", "enter"}):
             why = SAYS + "this sends what I typed."
+        elif pressed == {"ctrl", "s"} and self._changes_a_file():
+            why = SAYS + "this writes your changes over the file you already have."
+        elif pressed == {"ctrl", "x"} and program == "explorer" and not (focused and focused.kind == "field"):
+            why = SAYS + "this is the start of moving a file."
         elif "enter" in pressed:
             why = self._typing("", True, focused) or self._why(focused) or self._opens(focused, True)
             if not why and not (focused and re.fullmatch(r"no|cancel|close|back|dont \w+", _plain(focused.words))):
@@ -402,6 +487,8 @@ class Hands:
             why = SAYS + f"“{_short(slide.words, 60)}”."
         elif not why and BIN.search(second.words):
             why = SAYS + "this deletes something."
+        elif not why and self._window.program == "explorer" and first.kind == "item" and second.words != first.words:
+            why = SAYS + "this moves a file."
         return {"start": self._pin_down(first), "end": self._pin_down(second)}, why
 
     def prepare_open(self, what: str, browser: str = "") -> tuple[dict, str]:
@@ -463,6 +550,7 @@ class Hands:
             if field and field.value and field.box[3] - field.box[1] < 90:  # one line that already says something: replace it
                 self._desk.keys(["ctrl", "a"])
         self._desk.type(text)
+        self._draft = None if enter else (self._window.handle, _parts(self._window.title))
         if enter:
             time.sleep(0.1)
             self._desk.keys(["enter"])

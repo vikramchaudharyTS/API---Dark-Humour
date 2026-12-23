@@ -20,13 +20,14 @@ from . import win
 # without this the screen and the webcam would stay switched off forever. Lines you changed yourself don't match.
 OLD_SETTINGS = (
     ("[screen]                          # mouse, keyboard and screenshots on this computer\nenabled = false\n",
-     "[screen]                          # let Jarvis watch your screens live, and use the mouse and keyboard (he asks first)\nenabled = true\n"),
+     "[screen]                          # let Jarvis watch your screens live, and use the mouse and keyboard\nenabled = true\n"),
     ('readable_folders = ["~/Videos"]   # Jarvis can read here, never write\n',
      'readable_folders = ["~/Videos", "~/Downloads", "~/Desktop", "~/Pictures"]   # Jarvis can read here, never write\n'),
     ('readable_folders = ["~/Videos", "~/Downloads"]   # Jarvis can read here, never write\n',
      'readable_folders = ["~/Videos", "~/Downloads", "~/Desktop", "~/Pictures"]   # Jarvis can read here, never write\n'),
+    ("use the mouse and keyboard (he asks first)\n", "use the mouse and keyboard\n"), ("through the webcam live (he asks first)\n", "through the webcam live\n"),
 )
-CAMERA = "\n[camera]                          # let Jarvis watch through the webcam live (he asks first)\nenabled = true\n"
+CAMERA = "\n[camera]                          # let Jarvis watch through the webcam live\nenabled = true\n"
 
 
 def upgraded(text: str) -> str:
