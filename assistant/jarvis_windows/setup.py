@@ -26,7 +26,7 @@ SYSTEM, ADMINS = "S-1-5-18", "S-1-5-32-544"
 
 def choose_model(graphics_memory_mb: int) -> tuple[str, int]:
     """(model, how much conversation it can keep in view), by what fits on the graphics card."""
-    for at_least, model, context in ((19_000, "qwen3.5-27b", 32768), (13_000, "qwen3.5-9b", 32768), (7_000, "qwen3.5-9b", 16384)):
+    for at_least, model, context in ((22_000, "qwen3.5-27b", 32768), (11_000, "qwen3.5-9b", 32768), (7_000, "qwen3.5-4b", 32768)):
         if graphics_memory_mb >= at_least:
             return model, context
     return "qwen3.5-4b", 16384
@@ -47,7 +47,7 @@ def brain_toml(model: str, context: int, home: Path) -> str:
 name = "Jarvis"
 personality = "Direct, quick and dry-witted. Talk like a capable friend, not a help desk."
 mode = "local"                 # local: everything stays on this PC. The README explains "hybrid" and "cloud", which use Claude
-local_model = "{model}"   # chosen for your graphics card; qwen3.5-4b answers faster, qwen3.5-27b is smarter
+local_model = "{model}"   # the largest he may use: qwen3.5-4b, qwen3.5-9b or qwen3.5-27b. He takes a smaller one if this doesn't fit or is slow
 local_context = {context}
 local_thinking = false         # true: thinks before it answers, slower
 gate_token_file = '{home / "gate.key"}'

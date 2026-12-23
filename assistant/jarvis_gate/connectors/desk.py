@@ -72,10 +72,35 @@ class _Input(ctypes.Structure):
     _fields_ = [("kind", ctypes.c_uint32), ("what", _Either)]
 
 
+@dataclass
+class File:
+    name: str
+    changed: float
+    created: float
+    size: int
+    folder: bool
+
+
+@dataclass
+class Folder:
+    """A folder that is open in File Explorer. order: how it is sorted, in Explorer's own words."""
+    handle: int
+    path: str
+    name: str
+    order: str
+    selected: list[str]
+    files: list[File]
+
+
+PLACES = {"downloads": "shell:Downloads", "desktop": "shell:Desktop", "documents": "shell:Personal", "pictures": "shell:My Pictures", "videos": "shell:My Video", "music": "shell:My Music",
+          "recycle bin": "shell:RecycleBinFolder", "this pc": "shell:MyComputerFolder", "screenshots": "shell:Screenshots"}
+
+
 class Desk:
     """Everything happens in one thread of its own, because Windows ties these services to a thread."""
 
     def __init__(self):
+        self._described: set[int] = set()  # browser windows that have shown what's on their pages
         self._pool: ThreadPoolExecutor | None = None
         self._automation = None
 
@@ -210,7 +235,7 @@ class Desk:
             except (OSError, comtypes.COMError):
                 service = comtypes.CoCreateInstance(comtypes.GUID("{FF48DBA4-60EF-4201-AA87-54103EEF594E}"), module.IUIAutomation)
             ask = service.CreateCacheRequest()
-            for number in (30001, 30003, 30005, 30008, 30009, 30010, 30019, 30031, 30045, 30079, 30086):  # place, kind, name, has the keyboard, can have it, usable, password, does something, text, selected, ticked
+            for number in (30001, 30003, 30005, 30008, 30009, 30010, 30019, 30024, 30031, 30045, 30046, 30079, 30086):  # place, kind, name, has the keyboard, can have it, usable, password, whose it is, does something, text, only to read, selected, ticked
                 ask.AddProperty(number)
             ask.AutomationElementMode = 0  # only the answers, which makes it one question instead of thousands
             shown = service.CreateAndCondition(service.ControlViewCondition, service.CreatePropertyCondition(30022, False))
@@ -222,29 +247,35 @@ class Desk:
         return self._do(self._things, window)
 
     def _things(self, window: Window) -> list[Thing]:
-        for wait in (0.4, 0.6, 1.0, 1.5, 0):  # a browser only starts describing its pages when somebody asks for the first time
-            found, empty = [], False
+        browser = window.program in {name.removesuffix(".exe") for name in BROWSERS.values()}
+        known = window.handle in self._described
+        for wait in (0.3, 0.5, 0) if known else (0.3, 0.5, 0.8, 1.2, 1.5, 0):  # a browser only starts describing its pages when somebody asks for the first time
+            found, empty, page = [], False, False
             for handle in (*window.extra, window.handle):
-                more, unread = self._read(handle)
-                found, empty = found + more, empty or unread
-            if not empty or not wait:
-                return found
+                more, unread, has = self._read(handle)
+                found, empty, page = found + more, empty or unread, page or has
+            if not empty and (page or not browser):
+                self._described.add(window.handle)
+                break
             time.sleep(wait)
         return found
 
-    def _read(self, handle: int) -> tuple[list[Thing], bool]:
+    def _read(self, handle: int) -> tuple[list[Thing], bool, bool]:
+        """What's in it, whether a page is there that doesn't say yet what's on it, and whether there is a page at all."""
         _, service, ask, shown, com_error = self._uia()
         try:
             every = service.ElementFromHandle(ctypes.c_void_p(handle)).FindAllBuildCache(4, shown, ask)
             count = min(every.Length, 6000)
         except (com_error, OSError, ValueError):  # it was closed in the meantime
-            return [], False
+            return [], False, False
         found, pages = [], []
         for index in range(count):
             element = every.GetElement(index)
             value = lambda number: element.GetCachedPropertyValue(number)
             kind = KINDS.get(value(30003), "")
             left, top, wide, high = (round(v) for v in (value(30001) or (0, 0, 0, 0)))
+            if kind == "page" and value(30024) not in ("Chrome", "Gecko") and isinstance(value(30045), str) and value(30046) is not True:
+                kind = "field"  # the paper you write on in Notepad, not a web page
             if kind == "page" and wide > 60 and high > 60:
                 pages.append((left, top, left + wide, top + high))
             does = kind in ALWAYS or bool(value(30031)) or bool(value(30009)) and kind not in ("page", "pane", "group", "text", "")
@@ -259,7 +290,7 @@ class Desk:
                 found.append(Thing(kind, words[:300], (left, top, left + wide, top + high), " ".join(typed.split())[:300], note))
         for thing in found:
             thing.page = thing.kind != "page" and any(p[0] - 2 <= thing.box[0] and p[1] - 2 <= thing.box[1] and thing.box[2] <= p[2] + 40 and thing.box[3] <= p[3] + 2000 for p in pages)
-        return [t for t in found if t.kind != "page"], bool(pages) and not any(t.page for t in found)
+        return [t for t in found if t.kind != "page"], bool(pages) and not any(t.page for t in found), bool(pages)
 
     def tabs(self, window: Window) -> list[Thing]:
         """The tabs of a browser window, also when it is minimised or behind something else."""
@@ -274,6 +305,67 @@ class Desk:
             except (com_error, OSError, ValueError):
                 return []
         return self._do(look)
+
+    # --- File Explorer ---------------------------------------------------------------------------------
+    def _explorers(self) -> list:
+        self._uia()  # starts Windows' own way of talking between programs in this thread
+        import comtypes.client
+
+        every, found = comtypes.client.CreateObject("Shell.Application", dynamic=True).Windows(), []
+        for index in range(every.Count):
+            try:
+                window = every.Item(index)
+                if window is not None and window.Document.Folder.Self.Path:
+                    found.append(window)
+            except Exception:  # an old Internet Explorer window, or one that is just closing
+                continue
+        return found
+
+    def folders(self) -> list[Folder]:
+        """What is open in File Explorer; every tab counts."""
+        def look():
+            found = []
+            for window in self._explorers():
+                try:
+                    view = window.Document
+                    path, chosen = view.Folder.Self.Path, view.SelectedItems()
+                    folder = Folder(int(window.HWND), path, view.Folder.Title, str(view.SortColumns), [chosen.Item(i).Name for i in range(min(chosen.Count, 20))], [])
+                except Exception:
+                    continue
+                try:
+                    with os.scandir(path) as inside:
+                        for entry in inside:
+                            try:
+                                about = entry.stat()
+                            except OSError:
+                                continue
+                            if not about.st_file_attributes & 0x6:  # hidden and system files aren't shown
+                                folder.files.append(File(entry.name, about.st_mtime, about.st_ctime, about.st_size, entry.is_dir()))
+                except OSError:
+                    continue  # not a real folder, like the recycle bin
+                found.append(folder)
+            return found
+        return self._do(look)
+
+    def sort(self, folder: Folder, order: str) -> None:
+        def turn():
+            for window in self._explorers():
+                if int(window.HWND) == folder.handle and window.Document.Folder.Self.Path == folder.path:
+                    try:
+                        window.Document.GroupBy = "System.Null"  # groups like "Last week" would come first
+                    except Exception:
+                        pass
+                    window.Document.SortColumns = order
+        self._do(turn)
+
+    @staticmethod
+    def explore(path: str) -> None:
+        place = PLACES.get(path.casefold())
+        if not place:
+            place = os.path.normpath(os.path.expandvars(os.path.expanduser(path)))
+            if not os.path.isdir(place):
+                raise ValueError(f"there is no folder {path}")
+        subprocess.Popen(["explorer.exe", place])
 
     def at(self, x: int, y: int) -> Thing | None:
         """What is at this place."""

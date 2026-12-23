@@ -108,7 +108,7 @@ class Service:
 
     @staticmethod
     def _stamp(text: str) -> str:
-        return f"[{datetime.now().astimezone():%A %Y-%m-%d %H:%M %z}] {text}"
+        return f"(It is now {datetime.now().astimezone():%A %d %B %Y, %H:%M %z}.) {text}"
 
     def _delegate(self, task: str) -> str:
         answer = self.local.run(self._stamp(task))
@@ -193,6 +193,8 @@ class Service:
             system = prompts.SYSTEM.format(name=self.cfg.name, personality=self.cfg.personality, extra="")
             # A fresh, boxed-in brain: a stranger's message can only ever lead to a reply in that same chat.
             brain = LocalBrain(self.cfg, box, system, where=self._where) if self.local else ClaudeBrain(self.cfg, box, system, client=self._claude_client)
+            if self.local:
+                brain.slot = 1
             text = "\n".join(f"{m['time']} {m['from']}: {m['text']}" for m in chat["messages"][-30:])
             try:
                 answer = brain.run(self._stamp(prompts.TELEGRAM_EVENT.format(

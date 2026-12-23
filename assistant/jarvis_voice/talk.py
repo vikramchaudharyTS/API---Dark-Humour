@@ -23,6 +23,23 @@ WAKE = re.compile(r"\W*(?:(?:hey|hi|hello|ok|okay|yo|a|hej|hé)\W+)?(?:jarvis|ja
 NODS = {"mm", "mhm", "mmhmm", "mm hmm", "hmm", "uh huh", "uhhuh", "wow", "ha", "haha", "um", "uh", "oh", "ah"}  # you listening, not interrupting
 
 
+AGREEING = frozenset("yeah yea yep yup yes ya ok okay okey k right sure cool nice great good true exactly alright si haan ha hm hmm mhm mm wow oh ah uh um huh really and so".split())  # said while he talks, it means "go on"
+
+# A cough or a word from the next room sometimes comes out as a few words in a language you don't speak.
+ENGLISH = frozenset((
+    "a about after again all also am an and any are as at back be because but by can close come could day did do does don dont down find for from get give go good got had has have he hello help her here hey "
+    "him his how i if ill im in is it its ive just know let like listen look make me more my need new next no not now of off okay on one open or our out over play please put really right say see send she "
+    "should show so some start stop take talk tell thank thanks that thats the their them then there they thing this time to today turn two up us very wait want was watch way we well were what whats when "
+    "where which who why will with work would yeah yes you your youre").split())
+FOREIGN = frozenset("sim mas não nao sí que pero porque então entao esto esta está para por una uno il lo gli che non perché sono della del le les des est pas oui mais avec je tu und ich nicht ist das der die ein eine nie jest tak se na já co jak".split())
+SHORT = 7  # words; nobody mishears a whole sentence into another language
+
+
+def looks_foreign(text: str) -> bool:
+    words = _words(text)
+    return 0 < len(words) <= SHORT and not any(w in ENGLISH for w in words) and any(w in FOREIGN or re.search(r"[^\W\d_a-zé]", w) for w in words)
+
+
 # How long to wait in quiet before deciding you've finished. Silence on its own is a poor judge,
 # so these work together with what the words say (below) and the Smart Turn model's score.
 QUIET_END = 1.6        # seconds of quiet that normally mean "I'm done", when the turn model is helping
@@ -99,6 +116,7 @@ class Talk:
         self._time = self._active = self._ended = 0.0
         self._last_sound, self._number, self._again = None, 0, False
         self._skipped, self._deciding = False, threading.Lock()
+        self._english = 0  # how often you've spoken English so far
         self._jobs: queue.Queue = queue.Queue()
         threading.Thread(target=self._understand, daemon=True, name="understanding").start()
 
@@ -157,7 +175,7 @@ class Talk:
     def _notice_interruption(self, score: float) -> None:
         if score > 0.3:
             self.mouth.player.duck()
-        needed = 3 if self.mouth.player.total > 3 else 5  # the echo canceller needs a moment to learn the room
+        needed = 5 if self.mouth.player.total > 3 else 6  # really talking, not a click or a cough; at first the echo canceller needs a moment to learn the room
         if sum(s > 0.5 for s in self._scores) >= needed:
             self._begin(over=True)
             self.mouth.player.paused = True
@@ -209,6 +227,23 @@ class Talk:
         self._speech.reset()
         self._jobs.put((self._number, self._last_sound, self._named, self._over, self._again, self._expected))
 
+    def _just_noise(self, text: str, named: bool, over: bool) -> bool:
+        """Nothing that needs an answer: he goes on with what he was doing."""
+        words = _words(text)
+        if not words:
+            return True
+        if over:
+            if " ".join(words) in NODS or is_echo(text, self.mouth.saying()):
+                return True
+            asking = "?" in self.mouth.player.now  # then "yeah" is an answer
+            if all(word in AGREEING for word in words) and not asking:
+                return True
+        if self._english >= 2 and not named and looks_foreign(text):
+            print(f"not for me, I think: {len(words)} words that aren't English")
+            return True
+        self._english += any(word in ENGLISH for word in words)
+        return False
+
     def _superseded(self, number: int) -> bool:
         """You went on talking, so a longer version of this is on its way."""
         with self._deciding:
@@ -237,11 +272,10 @@ class Talk:
                     finished = self._turn(sound) >= DONE_SCORE
                 if finished is False and self._goes_on(number):
                     continue
-                words = _words(text)
-                if not words or over and (" ".join(words) in NODS or is_echo(text, self.mouth.saying())):
+                if self._just_noise(text, named, over):
                     self.mouth.player.paused = False
                     self.expecting = expected
-                    if named and not words:
+                    if named and not _words(text):
                         self._on_called()
                     continue
                 self.mouth.hush()

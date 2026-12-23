@@ -11,9 +11,10 @@ from __future__ import annotations
 import re
 import socket
 import time
+from datetime import datetime
 
 from ..eyes import _gist, differs, jpeg
-from .desk import BROWSERS, Thing, Window
+from .desk import BROWSERS, Folder, Thing, Window
 
 PROGRAMS = {program.removesuffix(".exe"): name for name, program in BROWSERS.items()}  # "msedge": "edge"
 LONGEST = 1280  # pixels of a picture, enough to read a page
@@ -42,6 +43,11 @@ def _plain(text: str) -> str:
 
 def _short(words: str, longest: int = 90) -> str:
     return words if len(words) <= longest else words[:longest].rstrip() + "…"
+
+
+def _parts(title: str) -> list[str]:
+    """"(2) general - Acme | Slack" is made of "2 general", "acme" and "slack"."""
+    return [plain for part in re.split(r"\s[-–—|·•:]\s|\|", re.sub(r"^\W*\(\d+\+?\)\s*", "", title)) if (plain := _plain(part))] or [""]
 
 
 def site_name(what: str) -> str:
@@ -76,6 +82,40 @@ def best(words: str, things: list[Thing]) -> list[Thing]:
     return []
 
 
+# what the owner may ask for -> how File Explorer writes it; a minus means the other way round
+SORTS = {"newest": "prop:-System.DateModified;", "oldest": "prop:System.DateModified;", "name": "prop:System.ItemNameDisplay;", "largest": "prop:-System.Size;", "smallest": "prop:System.Size;", "type": "prop:System.ItemTypeText;"}
+
+
+def _tail(path: str) -> str:
+    return "/".join(path.replace("\\", "/").casefold().rstrip("/").split("/")[-2:])
+
+
+def _natural(name: str) -> list:
+    """The way File Explorer sorts names: "chart 9" before "chart 10"."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in re.split(r"(\d+)", name.casefold()) if part]
+
+
+def _listed(folder: Folder) -> tuple[list[str], str]:
+    """Its files in the order File Explorer shows them, and what that order is called."""
+    match = re.search(r"([-+]?)System\.(\w+)", folder.order)
+    backwards, column = (match[1] == "-", match[2]) if match else (False, "ItemNameDisplay")
+    keys = {"DateModified": (lambda f: f.changed, "date modified"), "DateCreated": (lambda f: f.created, "date created"), "DateAccessed": (lambda f: f.changed, "date used"),
+            "Size": (lambda f: f.size, "size"), "ItemTypeText": (lambda f: f.name.rpartition(".")[2].casefold(), "type")}
+    key, called = keys.get(column, (None, "name"))
+    files = sorted(folder.files, key=lambda f: _natural(f.name))
+    if key:
+        files.sort(key=key, reverse=backwards)
+    elif backwards:
+        files.reverse()
+    if column.startswith("Date"):
+        called += ", the newest first" if backwards else ", the oldest first"
+    else:
+        called += ", the largest first" if column == "Size" and backwards else ", backwards" if backwards else ""
+        files.sort(key=lambda f: f.folder is backwards)  # folders first, or last when it's turned round
+    size = lambda f: "folder" if f.folder else f"{f.size / 1e6:.1f} MB" if f.size > 1e6 else f"{max(1, f.size // 1000)} kB"
+    return [f"{f.name}  ({datetime.fromtimestamp(f.changed):%d %b %Y %H:%M}, {size(f)})" for f in files], called
+
+
 class Hands:
     def __init__(self, apps, desk):
         self._apps, self._desk = apps, desk  # apps: starts programs by name, see computer.py
@@ -99,6 +139,7 @@ class Hands:
     def _look(self, window: Window) -> list[Thing]:
         """Read the window, and give everything that can be used a number."""
         things = self._desk.things(window)
+        window = next((w for w in self._desk.windows() if w.handle == window.handle), window)  # its title often comes a moment later
         useful = [t for t in things if t.kind not in ("text", "heading")]
         kept, known = [], set()
         for thing in things:
@@ -245,8 +286,7 @@ class Hands:
         if into:
             thing = self._find(into)
             return {"text": text, "enter": enter, "into": self._pin_down(thing)}, self._typing(text, enter, thing)
-        if self._window is None:
-            self._look(self._front())
+        self._look(self._front())  # the owner may have gone to another window since
         return {"text": text, "enter": enter, "into": {"window": self._window.title}}, self._typing(text, enter, self._desk.focused())
 
     def prepare_key(self, keys: str, times: int = 1) -> tuple[dict, str]:
@@ -342,9 +382,40 @@ class Hands:
         self._look(self._front())
         return self._report(f"Waited {seconds} seconds.")
 
+    # --- folders, the way the owner sees them ---------------------------------------------------------------
+    def folder(self, path: str = "", sort: str = "") -> dict:
+        """The folder in File Explorer, sorted the way it is on the screen, or the way the owner wants it."""
+        open_now, wanted = self._desk.folders(), path.strip().strip('"').rstrip("\\/")
+        front = {w.handle: n for n, w in enumerate(self._desk.windows())}
+        fits = [f for f in open_now if not wanted or wanted.casefold() in (f.path.casefold(), f.name.casefold()) or "/" in wanted.replace("\\", "/") and _tail(wanted) == _tail(f.path)]
+        if not fits and not wanted:
+            raise ValueError("no folder is open in File Explorer; say which one, like Downloads")
+        opened = not fits
+        if opened:
+            self._desk.explore(wanted)
+            began = time.monotonic()
+            while not fits and time.monotonic() - began < 12:
+                time.sleep(0.25)
+                known = {(f.handle, f.path) for f in open_now}
+                fits = [f for f in self._desk.folders() if (f.handle, f.path) not in known]
+            if not fits:
+                raise ValueError(f"File Explorer didn't open {wanted}. Is that the right name?")
+        found = min(fits, key=lambda f: front.get(f.handle, 99))
+        if sort:
+            self._desk.sort(found, SORTS[sort])
+            found.order = SORTS[sort]
+        if window := next((w for w in self._desk.windows() if w.handle == found.handle), None):
+            self._desk.activate(window)
+        rows, order = _listed(found)
+        note = f"{'Opened ' if opened else ''}{found.name} in File Explorer, {'now ' if sort else ''}sorted by {order}. This is the order the owner sees."
+        chosen = f"The owner selected: {', '.join(found.selected[:10])}\n" if found.selected else ""
+        return {"note": note, "text": f"{found.path}\n{chosen}{len(rows)} things in it, from the top:\n" + "\n".join(f"{n}. {row}" for n, row in enumerate(rows[:60], 1)) + ("\n… and more" if len(rows) > 60 else "")}
+
     # --- opening an app or a page ------------------------------------------------------------------------
     def open(self, what: str, browser: str = "") -> dict:
         what = what.strip()
+        if there := self._running(what) if not browser and not ADDRESS.fullmatch(what) else None:
+            return there
         if there := self._already(what, browser):
             return there
         before = {w.handle: w.title for w in self._desk.windows()}
@@ -370,6 +441,15 @@ class Hands:
             time.sleep(0.2)
         return self._after(note + " Check below what's there, for example whether the owner is already signed in.", 9 if url else 5, 0.9 if url else 0.5)
 
+    def _running(self, what: str) -> dict | None:
+        """The window of that app, if it is open."""
+        name = _plain(what)
+        for window in self._desk.windows():
+            if name in (window.program, PROGRAMS.get(window.program), f"google {PROGRAMS.get(window.program)}", f"microsoft {PROGRAMS.get(window.program)}") or window.program not in PROGRAMS and name == _parts(window.title)[-1]:
+                self._desk.activate(window)
+                return self._after(f"{_short(what, 40)} was already open, so I brought it to the front: “{_short(window.title, 80)}”.", 2, 0.3)
+        return None
+
     def _already(self, what: str, browser: str) -> dict | None:
         """The tab that has it open, if there is one. The owner doesn't want everything twice."""
         name = site_name(what)
@@ -379,7 +459,7 @@ class Hands:
         for window in self._desk.windows():
             if window.program in PROGRAMS and (not browser or PROGRAMS[window.program] == browser):
                 for tab in self._desk.tabs(window):
-                    if name in _plain(tab.words).split() or name in _plain(tab.words).replace(" ", ""):
+                    if any((part.replace(" ", "") + " ").startswith(name.replace(" ", "")) or part.split()[-1:] == [name] for part in _parts(tab.words)):
                         found.append((window, tab))
         if not found:
             return None

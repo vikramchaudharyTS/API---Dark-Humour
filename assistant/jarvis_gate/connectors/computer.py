@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import io
+import csv
 import json
 import math
 import os
@@ -126,6 +127,20 @@ def pick_monitor(where: str, monitors: list[dict], current: int) -> int:
 class Computer:
     def __init__(self, config):
         self._cfg = config
+        self._apps: list[dict] = []
+
+    def installed(self, fresh: bool = False) -> list[dict]:
+        """What the Start menu knows, Store apps included. Asking Windows takes seconds, so it is remembered."""
+        if fresh or not self._apps:
+            found = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
+            self._apps = found if isinstance(found, list) else [found]
+        return self._apps
+
+    def _pick(self, name: str) -> dict:
+        try:
+            return pick_app(name, self.installed())
+        except ValueError:  # it may be new
+            return pick_app(name, self.installed(fresh=True))
 
     def open_app(self, name: str) -> str:
         """Start an app by name and say truthfully what happened. It never claims success when the app
@@ -136,9 +151,7 @@ class Computer:
         if not WINDOWS:  # macOS: "open -a" starts it or brings it forward, and errors on an unknown name
             _capture(["open", "-a", name])
             return f"Opened {name}."
-        # Get-StartApps also knows Store apps, which have no program file to launch on their own.
-        apps = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
-        app = pick_app(name, apps)  # raises a clear ValueError if nothing (or too much) matches
+        app = self._pick(name)  # raises a clear ValueError if nothing (or too much) matches
         image = running_image(app)  # the .exe we could look for, or None when the Start entry won't say
         already = bool(image) and image in self._running()  # only check processes when we have a name to match
         # shell:AppsFolder starts a desktop or Store app, and focuses one that is already up.
@@ -163,16 +176,14 @@ class Computer:
         if not WINDOWS:  # macOS: hand the page straight to that app
             _capture(["open", "-a", app, url])
             return f"Opened {url} in {app}."
-        apps = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
-        chosen = pick_app(app, apps)  # a clear ValueError if that browser isn't installed
+        chosen = self._pick(app)  # a clear ValueError if that browser isn't installed
         # Launch the chosen browser's Start entry with the address as an argument, so the page opens in it.
         subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + chosen["AppID"], url])
         return f"Opened {url} in {chosen['Name']}."
 
     def _running(self) -> set[str]:
         """Lowercased names of the programs running right now, so "already open" is a fact, not a guess."""
-        found = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique)")) or "[]")
-        return {str(name).casefold() for name in (found if isinstance(found, list) else [found])}
+        return {row[0].casefold().removesuffix(".exe") for row in csv.reader(_capture(["tasklist", "/fo", "csv", "/nh"]).splitlines()) if row}
 
     def _monitors(self) -> list[dict]:
         return monitors()

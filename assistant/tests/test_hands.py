@@ -1,0 +1,294 @@
+"""Jarvis's hands on a pretend desktop: a browser with a few pages, a chat and a terminal. The real thing is in tests/windows/hands.py."""
+
+import threading
+
+import pytest
+from PIL import Image
+
+from conftest import PIN
+from fakes import local as local_model
+from jarvis_brain.config import Config
+from jarvis_brain.gate_client import GateClient
+from jarvis_brain.service import Service
+from jarvis_gate import app
+from jarvis_gate.connectors import hands as hands_module
+from jarvis_gate.connectors.desk import File, Folder, Thing, Window
+from jarvis_gate.core import Refused
+from jarvis_gate.rpc import Rpc
+
+
+def thing(kind, words, row, value="", note="", page=True):
+    return Thing(kind, words, (100, 100 * row, 300, 100 * row + 40), value, note, page)
+
+
+PAGES = {
+    "https://www.netflix.com": ("Netflix", [thing("heading", "Who's watching?", 1), thing("link", "Family", 2), thing("link", "unofficial Vikram", 3)]),
+    "home": ("Home - Netflix", [thing("heading", "Continue Watching", 1), thing("link", "Friends", 2), thing("field", "Search", 3)]),
+    "friends": ("Friends - Netflix", [thing("text", "S3:E2", 1), thing("button", "Resume", 2)]),
+    "playing": ("Friends - Netflix", [thing("text", "Now playing Friends", 1), thing("button", "Pause", 2)]),
+    "https://shop.example/checkout": ("Checkout - Shop", [thing("button", "Continue", 1), thing("button", "Place your order", 2), thing("button", "", 3)]),
+    "https://shop.example": ("Shop", [thing("button", "Place your order", 2), thing("button", "Continue shopping", 3), thing("link", "Delete account", 4), thing("link", "Order history", 5)]),
+    "https://chat.example": ("general - Acme - Slack", [thing("field", "Message general", 1), thing("field", "Search", 2)]),
+}
+LINKS = {"unofficial Vikram": "home", "Friends": "friends", "Resume": "playing"}
+
+
+class FakeDesk:
+    def __init__(self):
+        self.tabs_open, self.now, self.did, self.others = ["https://chat.example", "slack.com"], 0, [], []
+        PAGES["https://netflix.com"] = PAGES["https://www.netflix.com"]
+        PAGES.setdefault("slack.com", ("Slack", [thing("text", "Welcome to Slack", 1)]))
+        self.front, self.focus = "chrome", None
+
+    def _title(self, address):
+        return PAGES[address][0]
+
+    def windows(self):
+        browser = Window(1, self._title(self.tabs_open[self.now]) + " - Google Chrome", "chrome", "Chrome_WidgetWin_1", (0, 0, 1000, 1000))
+        every = [browser, *self.others]
+        return sorted(every, key=lambda w: w.program != self.front)
+
+    def activate(self, window):
+        self.front = window.program
+
+    def arrange(self, window, do, screen=""):
+        self.did.append((do, window.title, screen))
+
+    def picture(self, box):
+        return Image.new("RGB", (100, 100), "black"), box
+
+    def things(self, window):
+        return [Thing(t.kind, t.words, t.box, t.value, t.note, t.page) for t in (PAGES[self.tabs_open[self.now]][1] if window.program == "chrome" else [])]
+
+    def tabs(self, window):
+        return [Thing("tab", self._title(a), (100 * n, 0, 100 * n + 90, 20), note="selected" if n == self.now else "") for n, a in enumerate(self.tabs_open)]
+
+    def at(self, x, y):
+        return next((t for t in self.things(self.windows()[0]) if t.box[0] <= x <= t.box[2] and t.box[1] <= y <= t.box[3]), None)
+
+    def focused(self):
+        return self.focus
+
+    def click(self, x, y, how="left"):
+        self.did.append(("click", x, y))
+        if y < 30:
+            self.now = x // 100
+        elif (hit := self.at(x, y)):
+            self.focus = hit
+            if hit.words in LINKS:
+                self.tabs_open[self.now] = LINKS[hit.words]
+
+    def type(self, text):
+        self.did.append(("type", text))
+
+    def keys(self, names):
+        self.did.append(("keys", "+".join(names)))
+
+    def scroll(self, x, y, direction, amount):
+        self.did.append(("scroll", direction))
+
+    def drag(self, start, end):
+        self.did.append(("drag", start, end))
+
+    def browse(self, url, browser):
+        assert browser in ("", "chrome")
+        self.did.append(("browse", url, browser))
+        self.tabs_open.append(url)
+        self.now, self.front = len(self.tabs_open) - 1, "chrome"
+        return "Chrome"
+
+
+@pytest.fixture
+def desk(monkeypatch):
+    monkeypatch.setattr(hands_module.Hands, "_settle", lambda self, *a: None)
+    real = hands_module.socket.getaddrinfo
+    monkeypatch.setattr(hands_module.socket, "getaddrinfo", lambda host, *rest, **more: [] if str(host).startswith("www.") else real(host, *rest, **more))
+    return FakeDesk()
+
+
+@pytest.fixture
+def gate(config, desk):
+    config.screen_enabled = True
+    gate = app.build(config, desk=desk)
+    gate.pin.set(PIN)
+    return gate
+
+
+@pytest.fixture
+def allowed(gate, ask, settle):
+    """The owner allowed PC control for an hour."""
+    waiting = ask("pc.look")
+    gate.decide(waiting, True, "dashboard", PIN, grant_minutes=60)
+    settle(waiting)
+    return lambda action, **args: gate.request(action, args, wait=0)
+
+
+def test_the_first_time_he_asks_and_then_not_for_an_hour(gate, ask, settle, desk):
+    waiting = ask("pc.open", what="Netflix", browser="chrome")
+    assert desk.did == []
+    gate.decide(waiting, True, "dashboard", PIN, grant_minutes=60)
+    outcome = settle(waiting)
+    assert outcome["status"] == "done" and "unofficial Vikram" in outcome["output"]["text"] and desk.did == [("browse", "https://www.netflix.com", "chrome")]
+    for target, then in (("unofficial Vikram", "Continue Watching"), ("Friends", "Resume"), ("Resume", "Now playing Friends")):
+        outcome = gate.request("pc.click", {"target": target}, wait=0)
+        assert outcome["status"] == "done" and then in outcome["output"]["text"]
+
+
+def test_he_goes_to_the_slack_that_is_already_open(allowed, desk):
+    desk.now = 1
+    outcome = allowed("pc.open", what="Slack", browser="chrome")
+    assert "already open" in outcome["output"]["note"] and "Message general" in outcome["output"]["text"] and desk.now == 0
+    assert not [d for d in desk.did if d[0] == "browse"] and len(desk.tabs_open) == 2
+    assert "Slack" in outcome["output"]["note"].split("Other tabs")[1]
+    for address in ("slack.com", "https://app.slack.com"):
+        assert "already open" in allowed("pc.open", what=address)["output"]["note"]
+
+
+@pytest.mark.parametrize("page,action,args", [
+    ("https://shop.example", "pc.click", {"target": "Place your order"}), ("https://shop.example", "pc.click", {"target": "200,220", "what": "continue"}),
+    ("https://shop.example", "pc.click", {"target": "Delete account"}), ("https://shop.example/checkout", "pc.click", {"target": "Continue"}),
+    ("https://chat.example", "pc.type", {"text": "hi all", "into": "Message general", "enter": True}), ("https://chat.example", "pc.type", {"text": "hi\n", "into": "Message general"}),
+    ("https://shop.example", "pc.key", {"keys": "delete"}),
+])
+def test_what_matters_asks_every_time(gate, allowed, settle, desk, page, action, args):
+    desk.tabs_open.append(page)
+    desk.now = 2
+    for _ in range(2):  # also the second time, whatever was allowed
+        before = list(desk.did)
+        outcome = allowed(action, **args)
+        assert outcome["status"] == "pending" and desk.did == before
+        waiting = next(p for p in gate.pending() if p["id"] == outcome["id"])
+        assert "every time" in str(waiting)
+        with pytest.raises(Refused):
+            gate.decide(outcome["id"], True, "dashboard", PIN, grant_minutes=60)
+        gate.decide(outcome["id"], True, "dashboard", PIN)
+        assert settle(outcome["id"])["status"] == "done" and len(desk.did) > len(before)
+
+
+@pytest.mark.parametrize("page,action,args", [
+    ("https://shop.example", "pc.click", {"target": "Continue shopping"}), ("https://shop.example", "pc.click", {"target": "Order history"}), ("https://chat.example", "pc.type", {"text": "invoices", "into": "Search", "enter": True}),
+    ("https://chat.example", "pc.type", {"text": "a draft", "into": "Message general"}), ("https://shop.example", "pc.key", {"keys": "f5"}), ("https://shop.example", "pc.scroll", {}), ("https://shop.example", "pc.window", {"title": "Shop", "do": "maximize"}),
+])
+def test_what_does_not_matter_just_happens(allowed, desk, page, action, args):
+    desk.tabs_open.append(page)
+    desk.now = 2
+    assert allowed(action, **args)["status"] == "done"
+
+
+def test_typing_in_a_command_window_asks(allowed, desk):
+    desk.others.append(Window(2, "Windows PowerShell", "powershell", "ConsoleWindowClass", (0, 0, 500, 500)))
+    desk.front = "powershell"
+    assert allowed("pc.type", text="del C:\\stuff", enter=True)["status"] == "pending"
+
+
+def test_after_the_pin_he_goes_back_to_the_right_window(gate, allowed, settle, desk):
+    desk.tabs_open.append("https://shop.example")
+    desk.now = 2
+    waiting = allowed("pc.click", target="Place your order")["id"]
+    desk.others.append(Window(3, "Jarvis", "jarvis", "x", (0, 0, 500, 500)))
+    desk.front = "jarvis"  # the owner typed the PIN there
+    gate.decide(waiting, True, "dashboard", PIN)
+    assert settle(waiting)["status"] == "done" and desk.front == "chrome" and ("click", 200, 220) in desk.did
+
+
+def test_a_thing_that_isnt_there_says_what_is(allowed):
+    outcome = allowed("pc.click", target="Settings")
+    assert outcome["status"] == "failed" and "Message general" in outcome["error"]
+
+
+def test_nothing_about_the_screen_leaks_before_permission(gate):
+    outcome = gate.request("pc.click", {"target": "Settings"}, wait=0)
+    assert "Message general" not in str(outcome) and "Slack" not in str(outcome)
+
+
+def test_stop_everything_stops_the_hands(gate, allowed, desk):
+    gate.stop("dashboard")
+    assert allowed("pc.click", target="Search")["status"] == "denied" and not desk.did
+
+
+DAY = 86400.0
+FILES = [File("chart 10.png", 5 * DAY, 9 * DAY, 3000, False), File("chart 9.png", 9 * DAY, 5 * DAY, 9_000_000, False), File("Old stuff", 7 * DAY, 1 * DAY, 0, True), File("this nasdaq.png", 8 * DAY, 8 * DAY, 200, False)]
+
+
+@pytest.mark.parametrize("order,sort,first", [
+    ("prop:-System.DateModified;", "", ["chart 9.png", "this nasdaq.png", "Old stuff", "chart 10.png"]), ("prop:System.ItemNameDisplay;", "", ["Old stuff", "chart 9.png", "chart 10.png", "this nasdaq.png"]),
+    ("prop:System.ItemNameDisplay;", "newest", ["chart 9.png", "this nasdaq.png", "Old stuff", "chart 10.png"]), ("prop:-System.DateModified;", "largest", ["chart 9.png", "chart 10.png", "this nasdaq.png", "Old stuff"]),
+])
+def test_he_reads_the_open_folder_in_the_order_you_see(allowed, desk, order, sort, first):
+    desk.folders = lambda: [Folder(9, "C:\\Users\\me\\Downloads", "Downloads", order, ["this nasdaq.png"], FILES)]
+    desk.sort = lambda folder, order: desk.did.append(("sort", order))
+    outcome = allowed("pc.folder", **({"sort": sort} if sort else {}))
+    text = outcome["output"]["text"]
+    assert [line.split(". ", 1)[1].split("  (")[0] for line in text.splitlines()[3:]] == first and "selected: this nasdaq.png" in text
+    assert bool(desk.did) is bool(sort)
+
+
+def test_he_opens_the_folder_if_it_isnt_open(allowed, desk):
+    there = []
+    desk.folders = lambda: list(there)
+    desk.explore = lambda path: there.append(Folder(9, "C:\\Users\\me\\Downloads", "Downloads", "prop:-System.DateModified;", [], FILES))
+    assert allowed("pc.folder", path="Downloads")["output"]["note"].startswith("Opened Downloads in File Explorer, sorted by date modified, the newest first")
+    there.clear()
+    assert "no folder is open" in allowed("pc.folder")["error"]
+
+
+@pytest.mark.parametrize("what,name", [("netflix.com", "netflix"), ("https://app.slack.com", "slack"), ("https://web.whatsapp.com/", "whatsapp"), ("Netflix", "netflix"), ("https://shop.example/a-certain-product", ""), ("http://127.0.0.1:80/", ""), ("https://www.amazon.in", "amazon")])
+def test_site_names(what, name):
+    assert hands_module.site_name(what) == name
+
+
+# --- the brain with these hands -------------------------------------------------------------------------
+@pytest.fixture
+def jarvis(gate, config, tmp_path, allowed):
+    rpc = Rpc(gate)
+    rpc.start()
+    client = GateClient(config.socket, str(config.token_file))
+    services = []
+
+    def go(answers):
+        server = local_model(answers)
+        service = Service(Config(home=tmp_path, mode="local", local_url=server.url), client, None)
+        services.append(service)
+        def say(text):
+            service.handle({"kind": "owner_message", "text": text, "turn": None})
+            return [m["text"] for m in gate.store.query("SELECT text FROM outbox WHERE kind='reply' ORDER BY id")]
+        return service, server, say
+    yield go
+    rpc.stop()
+
+
+def call(name, **args):
+    import json
+    return {"content": "", "tool_calls": [{"id": f"c{threading.get_ident() % 97}", "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+def test_he_does_it_instead_of_saying_he_cant(jarvis, desk):
+    service, server, say = jarvis([
+        {"content": "I can open Netflix, but I can't log into your account. You'll need to do the clicking."},
+        call("pc_open", what="netflix.com", browser="chrome"), call("pc_click", target="unofficial Vikram"), call("pc_click", target="Friends"), call("pc_click", target="Resume"),
+        {"content": "Friends is playing."},
+    ])
+    assert say("open Netflix in Chrome, my profile is unofficial Vikram, and resume Friends") == ["Friends is playing."]
+    assert desk.tabs_open[-1] == "playing"
+    told = str(server.requests[1]["body"]["messages"][-1])
+    assert "Don't assume, look first" in told and "pc_click" in told
+    assert "do the clicking" not in str([m for m in server.requests[-1]["body"]["messages"] if m["role"] == "assistant"])
+
+
+def test_he_does_what_he_says_he_does(jarvis, desk):
+    service, server, say = jarvis([{"content": "I'm opening Netflix for you now."}, call("pc_open", what="netflix.com", browser="chrome"), {"content": "Netflix asks who's watching."}])
+    assert say("open Netflix in Chrome")[-1] == "Netflix asks who's watching." and desk.did[-1][0] == "browse"
+
+
+def test_he_may_say_it_when_it_really_didnt_work(jarvis):
+    service, server, say = jarvis([call("pc_click", target="Nowhere"), {"content": "I can't click Nowhere, it isn't on the page."}])
+    assert say("click Nowhere") == ["I can't click Nowhere, it isn't on the page."] and len(server.requests) == 2
+
+
+def test_old_screens_are_forgotten(jarvis, desk):
+    looks = [call("pc_look") for _ in range(8)]
+    service, server, say = jarvis([*looks, {"content": "Done."}, {"content": "Sure."}])
+    say("look around a lot")
+    assert str(server.requests[8]["body"]["messages"]).count("Also open") <= 6 or str(server.requests[8]["body"]["messages"]).count("Message general") <= 6
+    say("thanks")
+    assert "Message general" not in str(server.requests[-1]["body"]["messages"])

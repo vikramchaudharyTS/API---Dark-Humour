@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 
 from jarvis_common.system import WINDOWS
 
@@ -39,6 +40,13 @@ def start(config: Config, store: Store):
     return gate, dashboard
 
 
+def _warm(apps: Computer) -> None:
+    try:
+        apps.installed()  # so opening the first app is quick
+    except Exception as err:
+        print(f"couldn't list the apps yet: {err}")
+
+
 def build(config: Config, store: Store | None = None, desk=None) -> Gate:
     config.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     config.workspace.mkdir(parents=True, exist_ok=True)
@@ -62,7 +70,10 @@ def build(config: Config, store: Store | None = None, desk=None) -> Gate:
     if config.screen_enabled:
         expose("screen", Screen())
         if WINDOWS or desk:
-            hands = Hands(Computer(config), desk or Desk())
+            apps = Computer(config)
+            hands = Hands(apps, desk or Desk())
+            if WINDOWS:
+                threading.Thread(target=_warm, args=(apps,), daemon=True, name="which apps are there").start()
             expose("pc", hands)
             for name in ("open_app", "open_url", "open_url_in", "move_window"):  # pc.open and pc.window do these, and look at the result
                 handlers.pop(f"computer.{name}", None)
@@ -106,6 +117,7 @@ def build(config: Config, store: Store | None = None, desk=None) -> Gate:
     previews["pc.look"] = lambda window="", find="": f"Look at what's on your screen{on(window)}.{more}"
     previews["pc.click"] = lambda target, kind, at, window, how="left", what="": f"{'Double-click' if how == 'double' else 'Right-click' if how == 'right' else 'Click'} the {kind} “{target or what or 'without a name'}”{on(window)}.{more}"
     previews["pc.type"] = lambda text, into, enter=False: f"Type this{' into “' + into['target'] + '”' if into.get('target') else ''}{on(into.get('window'))}{' and press enter' if enter else ''}:\n\n{text}{more}"
+    previews["pc.folder"] = lambda path="", sort="": f"Look at {path or 'the open folder'} in File Explorer{f', sorted by {sort}' if sort else ''}.{more}"
     previews["pc.key"] = lambda keys, times=1, window="": f"Press {keys}{f' {times} times' if times > 1 else ''}{on(window)}.{more}"
 
     gate = Gate(config, store, handlers, previews)

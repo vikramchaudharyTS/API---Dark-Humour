@@ -226,7 +226,7 @@ class Gate:
             self.store.audit("tampered", id=request_id)
             raise Refused("this request was altered after it was made; not running it")
         if grant_minutes:
-            if rule.level is not Level.GRANT or row["action"] in self.config.always_ask:
+            if rule.level is not Level.GRANT or row["action"] in self.config.always_ask or row["why"]:
                 raise Refused("this kind of action must be approved every time")
             grant_minutes = min(int(grant_minutes), rule.max_grant_minutes)
         if not self.store.run("UPDATE requests SET status='running', via=?, decided=? WHERE id=? AND status='pending'",

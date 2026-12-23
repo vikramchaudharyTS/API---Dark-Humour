@@ -37,6 +37,7 @@ def test_normal_talk_is_left_alone(said):
 @pytest.mark.parametrize("said,yes", [
     ("I am launching Chrome for you now. Give me a second while I get it open.", True), ("Alright, let me try opening Nasdaq directly.", True), ("Chrome should be open now.", True), ("I opened it for you right away.", True), ("I will open Telegram for you now.", True),
     ("I can open an app called Chrome for you. You want me to launch it now?", False), ("Python is a programming language.", False), ("I love how that episode ends.", False), ("Shall I open it?", False),
+    ("I'll go by your words.", False), ("I'm running good. Ready when you are.", False), ("I'm doing great, thanks!", False), ("I'm looking at your chart, and that last candle is a hammer.", False), ("I'll do that now.", True), ("Let me check that for you.", True),
 ])
 def test_promises_without_doing(said, yes):
     assert promise(said) is yes

@@ -20,7 +20,7 @@ from jarvis_gate.store import Store  # noqa: E402
 from jarvis_voice.pocket import tidy  # noqa: E402
 from jarvis_voice.sound import Player  # noqa: E402
 from jarvis_voice.talk import Talk  # noqa: E402
-from jarvis_windows import setup, win  # noqa: E402
+from jarvis_windows import model, setup, win  # noqa: E402
 from jarvis_windows.desktop import Desktop  # noqa: E402
 from jarvis_windows.model import Model, Step  # noqa: E402
 
@@ -264,7 +264,36 @@ def test_silence_around_a_sentence_is_cut():
 
 
 def test_model_choice_fits_the_graphics_card():
-    assert [setup.choose_model(mb)[0] for mb in (0, 6144, 8188, 12282, 16376, 24564)] == ["qwen3.5-4b", "qwen3.5-4b", "qwen3.5-9b", "qwen3.5-9b", "qwen3.5-9b", "qwen3.5-27b"]
+    assert [setup.choose_model(mb)[0] for mb in (0, 6144, 8188, 12282, 16376, 24564)] == ["qwen3.5-4b", "qwen3.5-4b", "qwen3.5-4b", "qwen3.5-9b", "qwen3.5-9b", "qwen3.5-27b"]
+
+
+LISTING = """Available devices:
+  Vulkan0: Intel(R) UHD Graphics (16186 MiB, 15377 MiB free)
+  Vulkan1: NVIDIA GeForce RTX 4060 Laptop GPU (%d MiB, 7600 MiB free)
+"""
+
+
+def test_the_brain_fits_on_the_graphics_card():
+    assert model.graphics_cards(LISTING % 8188)[0] == ("Vulkan1", "NVIDIA GeForce RTX 4060 Laptop GPU", 8188)
+    assert model.graphics_cards("Available devices:\n  (none)") == []
+    assert [model.fits(name, mb) for name, mb in (("qwen3.5-9b", 8188), ("qwen3.5-9b", 12282), ("qwen3.5-27b", 12282), ("qwen3.5-9b", 0), ("qwen3.5-4b", 24564))] == ["qwen3.5-4b", "qwen3.5-9b", "qwen3.5-9b", "qwen3.5-4b", "qwen3.5-4b"]
+
+
+def test_a_slow_brain_makes_way_for_a_quicker_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(model.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=LISTING % 12282, stderr=""))
+    def made():
+        cfg = SimpleNamespace(local_model="qwen3.5:9b", local_url="http://127.0.0.1:1", local_context=16384)
+        brain = model.Model(cfg, Step("model", "Brain"), tmp_path, tmp_path / "gate.toml")
+        return brain
+    (tmp_path / "gate.toml").write_text("")
+    first = made()
+    first._choose()
+    assert (first.name, first._device) == (model.MODELS["qwen3.5-9b"].label, "Vulkan1")
+    assert first._step_down("is too slow here") and first.name == model.MODELS["qwen3.5-4b"].label
+    assert not first._step_down("is too slow here")
+    again = made()
+    again._choose()
+    assert again.name == model.MODELS["qwen3.5-4b"].label
 
 
 def test_settings_the_installer_writes_can_be_read(tmp_path, monkeypatch):

@@ -5,6 +5,7 @@ import ctypes
 import http.server
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,9 @@ try:
     check("paused", "button: Play" in seen)
     check("none of that asked again", not any(asked))
 
+    began = time.time()
+    seen = step("open Chrome, which is already open", lambda: hands.open("Chrome"))
+    check("the window that was there, not another", "already open" in seen and sum(w.program == "chrome" for w in desk.windows()) == 1)
     step("a new tab", lambda: do("key", keys="ctrl+t"))
     check("ctrl+t made a tab", len(desk.tabs(desk.windows()[0])) >= 2)
     count = len(desk.tabs(desk.windows()[0]))
@@ -135,6 +139,11 @@ try:
     check("nothing was bought", "BOUGHT" not in desk.windows()[0].title)
 
     seen = step("open Notepad", lambda: hands.open("Notepad"))
+    began = time.time()
+    seen = step("open Paint, the second app", lambda: hands.open("Paint"))
+    check("a second app opens quickly", time.time() - began < 9 and "paint" in seen.casefold())
+    seen = step("back to Notepad", lambda: hands.open("Notepad"))
+    check("the Notepad that was open", "already open" in seen)
     seen = step("type", lambda: do("type", text="Hello from Jarvis. नमस्ते 👋\nSecond line."))
     text = " ".join(t.value + " " + t.words for t in desk.things(desk.windows()[0]))
     check("every letter arrived", "नमस्ते 👋" in text and "Second line." in text)
@@ -143,6 +152,25 @@ try:
     check("Chrome is in front", desk.windows()[0].program == "chrome")
     seen = step("PowerShell window", lambda: (subprocess.Popen(["cmd", "/c", "start", "powershell"]), time.sleep(4), hands.look())[2])
     check("typing in a command window asks", "command" in hands.prepare_type("dir", enter=True)[1])
+
+    print("== File Explorer")
+    mine = work / "Pictures of charts"
+    mine.mkdir()
+    for name, age in (("chart 9.png", 1), ("chart 10.png", 5), ("b old.txt", 40), ("zebra.txt", 0)):
+        (mine / name).write_text("x" * (age + 1) * 1000, encoding="utf-8")
+        os.utime(mine / name, (time.time() - age * 86400,) * 2)
+    order = lambda seen: re.findall(r"^\d+\. (.+?)  \(", seen, re.MULTILINE)
+    seen = step("open a folder", lambda: hands.folder(str(mine)))
+    check("he lists it the way it is shown", order(seen) == ["b old.txt", "chart 9.png", "chart 10.png", "zebra.txt"])
+    seen = step("sort it, newest first", lambda: hands.folder(sort="newest"))
+    check("sorted", order(seen) == ["zebra.txt", "chart 9.png", "chart 10.png", "b old.txt"])
+    time.sleep(1)
+    picture("explorer")
+    check("and File Explorer really shows it so", "DateModified" in desk.folders()[0].order and desk.folders()[0].order.startswith("prop:-"))
+    rows = [t for t in desk.things(next(w for w in desk.windows() if w.program == "explorer")) if t.kind == "item" and t.words.rsplit(".")[0] in ("zebra", "chart 9", "chart 10", "b old")]
+    print("  on the screen:", [t.words for t in sorted(rows, key=lambda t: t.box[1])])
+    seen = step("Downloads by its name", lambda: hands.folder("Downloads"))
+    check("Downloads opened", "Downloads in File Explorer" in seen)
 
     print("== Live eyes and the orb")
     eyes, user = Eyes(), ctypes.windll.user32

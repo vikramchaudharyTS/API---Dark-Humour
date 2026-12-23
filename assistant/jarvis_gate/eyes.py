@@ -89,7 +89,9 @@ class CameraView:
         except ImportError:
             raise RuntimeError("the part that reads the webcam is missing; installing Jarvis again fixes that") from None
         self._cv2 = cv2
-        cv2.setLogLevel(0)
+        quiet = getattr(cv2, "setLogLevel", None) or getattr(getattr(getattr(cv2, "utils", None), "logging", None), "setLogLevel", None)  # it moved between versions
+        if quiet:
+            quiet(0)
         for device in self._devices:
             for driver in (cv2.CAP_DSHOW, cv2.CAP_MSMF) if WINDOWS else (cv2.CAP_ANY,):  # the first opens in a second, the second knows more cameras
                 camera = cv2.VideoCapture(device, driver)

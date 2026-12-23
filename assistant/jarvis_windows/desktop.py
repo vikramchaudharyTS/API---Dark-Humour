@@ -109,7 +109,8 @@ class Desktop:
                 "initiative": self.initiative,
                 "voices": [{"id": key, "name": v.name, "about": v.about} for key, v in VOICES.items()]} if self.cfg.voice_enabled else None
         can = {"screen": "eyes.screen" in self.gate.handlers, "camera": "eyes.camera" in self.gate.handlers}
-        return {"talk": talk, "parts": [asdict(step) for step in self.steps], "eyes": {"on": self.gate.eyes.source, **can} if any(can.values()) else None}
+        brain = {"name": self.model.name, "card": self.model.card, "speed": self.model.speed} if self.model and self.model.ready.is_set() else None
+        return {"talk": talk, "brain": brain, "parts": [asdict(step) for step in self.steps], "eyes": {"on": self.gate.eyes.source, **can} if any(can.values()) else None}
 
     def control(self, what: str, body: dict) -> None:
         if what == "mic":

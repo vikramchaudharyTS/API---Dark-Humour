@@ -14,7 +14,8 @@ class FakeServer:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 outer.requests.append({"path": self.path, "headers": dict(self.headers), "body": body})
                 kind, data = reply(len(outer.requests) - 1, body)
-                self.send_response(200)
+                self.send_response(kind if isinstance(kind, int) else 200)
+                kind = "application/json" if isinstance(kind, int) else kind
                 self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -61,6 +62,8 @@ def local(script):
     Each message is {"content": "..."} and/or {"tool_calls": [{"function": {"name": ..., "arguments": {...} or "..."}}]}."""
     def reply(index, body):
         message = script(body) if callable(script) else script[index]
+        if isinstance(message, tuple):  # (500, "what went wrong")
+            return message[0], json.dumps({"error": {"message": message[1]}}).encode()
         deltas = []
         if message.get("content"):
             deltas.append({"content": message["content"]})

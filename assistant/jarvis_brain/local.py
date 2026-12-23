@@ -127,6 +127,7 @@ class LocalBrain:
         self._where = where or (lambda: {"url": config.local_url or "http://127.0.0.1:8080"})
         self._tools = [{"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}} for t in toolbox.tools.values()]
         self._longest = config.local_context * 3 // 6  # characters of one tool result, or a single web page fills the model's memory
+        self.slot = 0  # which of the engine's two conversations this is; 1 is for his own thoughts
         self.reset()
 
     def reset(self) -> None:
@@ -134,7 +135,7 @@ class LocalBrain:
 
     def _body(self, messages: list[dict], **options) -> dict:
         messages = [{key: value for key, value in m.items() if key not in OURS} for m in messages]
-        return {"model": self._cfg.local_model, "stream": True, "chat_template_kwargs": {"enable_thinking": self._cfg.local_thinking}, "messages": messages, **options}
+        return {"model": self._cfg.local_model, "stream": True, "id_slot": self.slot, "chat_template_kwargs": {"enable_thinking": self._cfg.local_thinking}, "messages": messages, **options}
 
     def _whole(self) -> list[dict]:
         about = self._about()  # last, so the model only has to read the end again when it changes
@@ -207,7 +208,7 @@ class LocalBrain:
         """A thought of its own, outside the conversation and without tools. None if it was interrupted or came out broken."""
         content = [*map(_picture, pictures), {"type": "text", "text": text}] if pictures else text
         body = self._body([{"role": "system", "content": system}, {"role": "user", "content": content}], max_tokens=longest,
-                          response_format={"type": "json_object", "schema": shape})  # llama.cpp constrains the output to this shape
+                          id_slot=1, response_format={"type": "json_object", "schema": shape})  # llama.cpp constrains the output to this shape
         try:
             thought = json.loads("".join(piece.get("content") or "" for piece in _Stream(self._where(), body, stop)))
         except (Stopped, ValueError):

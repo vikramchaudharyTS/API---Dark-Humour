@@ -169,6 +169,8 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
     "pc.drag": _pc("Drag one thing onto another; both like target in pc_click.", obj(start=SHORT, end=SHORT)),
     "pc.window": _pc("Bring an open window to the front, close it, or move it to another screen.",
                      obj(["title"], title=SHORT, do={"type": "string", "enum": ["front", "close", "minimize", "maximize", "main screen", "second screen"]})),
+    "pc.folder": _pc("Show a folder in File Explorer and list it exactly in the order the owner sees it, with dates and what they selected. path: leave it out for the folder that is open now, or a name like Downloads. "
+                     "sort: only to sort it for them.", obj([], path=PATH, sort={"type": "string", "enum": ["newest", "oldest", "name", "largest", "smallest", "type"]})),
     "pc.wait": _pc("Wait while something loads, then look again.", obj([], seconds={"type": "integer", "minimum": 1, "maximum": 30})),
     # --- Screen: same names and inputs as Claude's computer toolset ------------------
     "screen.screenshot": _screen(obj()),

@@ -140,6 +140,7 @@ body.asking #words,body.asking #dock,body.gated #words,body.gated #dock{opacity:
     <div class="line"><span>Listen for "Hey Jarvis"<small>Also when this window is closed</small></span><button class="switch" role="switch" id="s_listen" aria-label="Listen for Hey Jarvis"></button></div>
     <div class="line"><span>Speak out loud<small>Off: answers only on screen</small></span><button class="switch" role="switch" id="s_speak" aria-label="Speak out loud"></button></div>
     <div class="line"><span>Speak up on his own<small>Brings things up when you're nearby and it's quiet</small></span><button class="switch" role="switch" id="s_initiative" aria-label="Speak up on his own"></button></div>
+    <div class="line"><span id="brain" hidden></span></div>
     <div class="line"><span>Start with Windows</span><button class="switch" role="switch" id="s_login" aria-label="Start with Windows"></button></div>
   </div>
 </aside>
@@ -168,7 +169,7 @@ function askPin(first){
 
 /* --- permission --- */
 const span=m=>m<60?m+' minutes':m<1440?m/60+(m===60?' hour':' hours'):m/1440+(m===1440?' day':' days');
-const titles={'pc.open':'Can I open this?','pc.look':'Can I use your PC?','pc.click':'Can I click this?','pc.type':'Can I type this?','pc.key':'Can I press this?','eyes.screen':'Can I watch this screen?','eyes.camera':'Can I look through your webcam?','telegram.send':'Can I send this?','youtube.upload':'Can I upload this?','youtube.update':'Can I change this video?','shell.run':'Can I run this command?','computer.open_app':'Can I open this?','computer.open_url':'Can I open this page?','files.write':'Can I write this file?','files.trash':'Can I move this to the trash?','files.move':'Can I move these?','files.read':'Can I read this file?','web.fetch':'Can I visit this page?'};
+const titles={'pc.open':'Can I open this?','pc.look':'Can I use your PC?','pc.click':'Can I click this?','pc.type':'Can I type this?','pc.key':'Can I press this?','pc.folder':'Can I look in this folder?','eyes.screen':'Can I watch this screen?','eyes.camera':'Can I look through your webcam?','telegram.send':'Can I send this?','youtube.upload':'Can I upload this?','youtube.update':'Can I change this video?','shell.run':'Can I run this command?','computer.open_app':'Can I open this?','computer.open_url':'Can I open this page?','files.write':'Can I write this file?','files.trash':'Can I move this to the trash?','files.move':'Can I move these?','files.read':'Can I read this file?','web.fetch':'Can I visit this page?'};
 function card(p){
   const box=make('form','sheet');box.append(make('h2','',titles[p.action]||'Can I do this?'),make('pre','',p.preview));
   if(p.why)box.append(make('p','note','Why I’m asking: '+p.why));
@@ -249,6 +250,7 @@ async function poll(){
     $('grants').replaceChildren(...s.grants.map(g=>{const r=make('div','line'),b=make('button','quiet','Remove');b.onclick=async()=>{await call('/api/revoke',{id:g.id});poll()};const t=make('span','',g.label);t.append(make('small','',`Until ${new Date(g.expires*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'})}, used ${g.uses} times`));r.append(t,b);return r}));
     $('audit').replaceChildren(...s.audit.map(auditRow));
     settings(s);eyes(s.eyes);ready(s.parts||[]);
+    const b=s.brain;$('brain').hidden=!b;if(b)$('brain').textContent=`Brain: ${b.name} on ${b.card||'the processor (no graphics card found)'}${b.speed?`, about ${Math.round(b.speed)} words a second`:''}`;
     if(!s.talk)$('status').textContent=(s.demo?'Demo accounts. ':'')+(s.status.join('. ')||'Type below');
     document.title=s.pending.length?'Jarvis needs you':'Jarvis';
   }catch(e){if(e.message)$('status').textContent='Not running'}

@@ -8,6 +8,8 @@ leaves the machine. Any other server that speaks the "chat completions" language
 from __future__ import annotations
 
 import http.client
+import json
+import re
 import shutil
 import subprocess
 import threading
@@ -53,6 +55,24 @@ MODELS = {
                          _part(*_QWEN27, "mmproj-F16.gguf", 927607040, "458bc46d8f275866fde5d88c9c554d9d462a6e8e3a028090d9850e17ab6a1217")),
 }
 DEFAULT = "qwen3.5-9b"
+SMALLER = {"qwen3.5-27b": "qwen3.5-9b", "qwen3.5-9b": "qwen3.5-4b"}
+QUICK = 14  # words (well, tokens) per second; slower than this feels like waiting
+ROOM = 1700  # MB the engine needs next to the model: the conversation, room to look at pictures, and what Windows itself uses
+TROUBLE = ("failed to process mtmd chunk", "out of memory", "OutOfDeviceMemory", "failed to allocate", "DeviceLost")
+
+
+def graphics_cards(listing: str) -> list[tuple[str, str, int]]:
+    """(what the engine calls it, its name, MB of memory) from the engine's own list, the fastest first."""
+    cards = [(d, name.strip(), int(total)) for d, name, total in re.findall(r"^\s*(\w+\d+): (.+?) \((\d+) MiB,", listing, re.MULTILINE)]
+    built_in = lambda name: not re.search(r"nvidia|geforce|rtx|radeon (?:rx|pro)|\barc\b.*\d{3}", name, re.IGNORECASE)  # it borrows ordinary memory, so its size says little
+    return sorted(cards, key=lambda card: (built_in(card[1]), -card[2]))
+
+
+def fits(name: str, memory: int) -> str:
+    """This model, or the largest smaller one that fits on the card whole. Half on the card is slower than small."""
+    while name in SMALLER and (MODELS[name].weights.size + MODELS[name].vision.size) / 1e6 * 0.954 + ROOM > memory:
+        name = SMALLER[name]
+    return name
 
 
 @dataclass
@@ -77,8 +97,10 @@ class Model:
 
     def __init__(self, brain, step: Step, folder: Path | None, engine: str | Path = ""):
         self._cfg, self._step = brain, step
-        self._files = MODELS.get(brain.local_model.replace(":", "-"), MODELS[DEFAULT])  # older settings say qwen3.5:9b
-        self.name = self._files.label
+        wanted = brain.local_model.replace(":", "-")  # older settings say qwen3.5:9b
+        self._use(wanted if wanted in MODELS else DEFAULT)
+        self.card, self.speed = "", 0.0  # the graphics card it runs on, and tokens per second
+        self._device, self._checked, self._trouble = "", False, 0
         self._home = (Path(folder) / "model") if folder else Path(".")
         self._engine = Path(engine) if engine else Path(__file__).resolve().parents[1] / "bin" / "engine" / "llama-server.exe"
         url = urlsplit((brain.local_url or "http://127.0.0.1:8779").rstrip("/"))
@@ -86,6 +108,68 @@ class Model:
         self._process: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self.ready = threading.Event()
+
+    def _use(self, key: str) -> None:
+        self._key, self._files = key, MODELS[key]
+        self.name = self._files.label
+
+    # --- which model suits this PC ------------------------------------------------------
+    def _choose(self) -> None:
+        """The setting is the most it may use. What fits on the graphics card, and how fast it really was, decides."""
+        if self._checked or not self._engine.exists():
+            return
+        self._checked = True
+        try:
+            done = subprocess.run([str(self._engine), "--list-devices"], capture_output=True, text=True, errors="replace", cwd=str(self._engine.parent), creationflags=NO_WINDOW, timeout=60, stdin=subprocess.DEVNULL)
+            cards = graphics_cards(done.stdout + done.stderr)
+        except (OSError, subprocess.SubprocessError) as err:
+            print(f"model: {err}")
+            cards = []
+        self._device, self.card, memory = cards[0] if cards else ("", "", 0)
+        key = fits(self._key, memory)
+        try:
+            known = json.loads((self._home / "speed.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            known = {}
+        while known.get("card") == self.card and key in known.get("slow", []) and key in SMALLER:
+            key = SMALLER[key]
+        print(f"model: {self.card or 'no graphics card'}, {memory} MB: {key} (setting: {self._key})")
+        self._use(key)
+
+    def _measure(self) -> None:
+        """How fast does it answer here?"""
+        link = http.client.HTTPConnection("127.0.0.1", self._port, timeout=300)
+        try:
+            link.request("POST", "/v1/chat/completions", json.dumps({"messages": [{"role": "user", "content": "Count from one to thirty in words."}], "max_tokens": 60, "id_slot": 1, "chat_template_kwargs": {"enable_thinking": False}}), {"Content-Type": "application/json"})
+            timings = json.loads(link.getresponse().read()).get("timings") or {}
+            self.speed = round(float(timings.get("predicted_per_second") or 0), 1)
+        except (OSError, ValueError, http.client.HTTPException) as err:
+            print(f"model: couldn't measure the speed: {err}")
+        finally:
+            link.close()
+        print(f"model: {self.name}, {self.speed} tokens per second")
+
+    def _step_down(self, why: str) -> bool:
+        """Go on with a smaller model, and remember that for this graphics card."""
+        if self._key not in SMALLER:
+            return False
+        file = self._home / "speed.json"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            known = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            known = {}
+        slow = known.get("slow", []) if known.get("card") == self.card else []
+        file.write_text(json.dumps({"card": self.card, "slow": sorted({*slow, self._key})}), encoding="utf-8")
+        print(f"model: {self._key} {why}; going on with {SMALLER[self._key]}")
+        self._use(SMALLER[self._key])
+        return True
+
+    def stop(self) -> None:
+        with self._lock:
+            if self._process and self._process.poll() is None:
+                self._process.kill()
+                self._process.wait(20)
 
     # --- the running engine ----------------------------------------------------------
     def _health(self, timeout: float = 4) -> int:
@@ -105,7 +189,10 @@ class Model:
     def _command(self, weights: Path, vision: Path) -> list[str]:
         return [str(self._engine), "--model", str(weights), "--mmproj", str(vision), "--host", "127.0.0.1",
                 "--port", str(self._port), "--ctx-size", str(self._cfg.local_context), "--jinja", "--no-webui",
-                "--no-slots", "--no-warmup", "-fit", "on", "-ngl", "auto"]
+                "--no-slots", "-fit", "on", "-fitt", "512", "-ngl", "auto", "--image-max-tokens", "1500",
+                # two conversations at a time: the one with you, and his own thoughts, so those don't push yours out of its memory
+                "--parallel", "2", "--kv-unified", "--checkpoint-min-step", "256", "--cache-ram", "1024",
+                *(["--device", self._device] if self._device else [])]
 
     # --- getting ready ----------------------------------------------------------------
     def _download(self) -> tuple[Path, Path]:
@@ -126,6 +213,7 @@ class Model:
             if not self._engine.exists():
                 raise RuntimeError("my engine is missing; reinstalling Jarvis fixes this")
             self._step.show("starting")
+            self._trouble = 0
             log = open(self._home / "brain-engine.log", "wb")
             self._process = subprocess.Popen(self._command(weights, vision), cwd=str(self._engine.parent),
                                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=NO_WINDOW)
@@ -140,8 +228,19 @@ class Model:
 
     def prepare(self) -> None:
         if not self.running():
-            weights, vision = self._download()
-            self._start(weights, vision)
+            self._choose()
+            while True:
+                weights, vision = self._download()
+                try:
+                    self._start(weights, vision)
+                except RuntimeError:
+                    if self._process is None or self._process.poll() is None or not self._step_down("doesn't start"):
+                        raise
+                    continue
+                self._measure()
+                if not (self.card and 0 < self.speed < QUICK and self._step_down("is too slow here")):
+                    break
+                self.stop()
         self._step.ready, self._step.problem = True, ""
         self.ready.set()
 
@@ -149,11 +248,25 @@ class Model:
         """Runs forever: gets the model ready, and brings it back if it stops."""
         while True:
             try:
+                if self.ready.is_set():
+                    self._listen_for_trouble()
                 self.prepare()
             except (OSError, RuntimeError, ValueError) as err:
                 print(f"model: {type(err).__name__}: {err}")
                 self._step.problem = f"{err}." if isinstance(err, RuntimeError) else "The download stopped. Is the internet working? I'm trying again."
-            time.sleep(30 if self.ready.is_set() else 10)
+            time.sleep(2 if self.ready.is_set() else 10)
+
+    def _listen_for_trouble(self) -> None:
+        """Pictures need a lot of graphics memory at once. If there isn't enough, a smaller model is better than one that keeps failing."""
+        try:
+            log = (self._home / "brain-engine.log").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        found = sum(log.count(words) for words in TROUBLE)
+        if found > self._trouble and self._process and self._step_down("ran out of graphics memory"):
+            self._step.ready = False
+            self.stop()
+        self._trouble = found
 
 
 if __name__ == "__main__":  # build.sh / CI: python -m jarvis_windows.model FOLDER puts the engine in FOLDER/engine

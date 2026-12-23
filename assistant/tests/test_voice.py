@@ -126,6 +126,36 @@ def test_a_noise_does_not_interrupt_for_good(talk, say):
     assert talk.happened == [] and talk.mouth.speaking and not talk.mouth.player.paused
 
 
+@pytest.mark.parametrize("said,saying,stops", [
+    ("Yeah.", "This is a very long answer. ", False), ("Okay, okay.", "This is a very long answer. ", False), ("Si", "This is a very long answer. ", False), ("And", "This is a very long answer. ", False),
+    ("Yeah.", "Shall I open it for you now? ", True), ("Okay, stop.", "This is a very long answer. ", True), ("No.", "This is a very long answer. ", True),
+])
+def test_yeah_means_go_on(talk, say, said, saying, stops):
+    talk.start()
+    talk.words[0] = said
+    speak(talk, saying * 20)
+    talk.play(say("Yeah, okay, yeah, sure.", after=1.5))
+    assert bool(talk.happened) is stops and talk.mouth.speaking is not stops and not talk.mouth.player.paused
+
+
+def test_noise_in_another_language_is_not_an_order(talk, say):
+    talk.start()
+    for words, answered in (("What is the time?", 1), ("Open Chrome for me.", 2), ("E già pensavo io.", 2), ("tři", 2), ("Sim, mas esquina?", 2), ("Play Beyoncé", 3)):
+        talk.words[0] = words
+        talk.play(say("Do it tomorrow morning, please."))
+        assert len(talk.happened) == answered, words
+        talk.answered()
+        assert talk.state == "listening"
+
+
+@pytest.mark.parametrize("text,foreign", [
+    ("Sí, mas es que ano.", True), ("tři", True), ("Sim, mas esquina", True), ("Netflix", False), ("Shah Rukh Khan", False), ("this nasdaq", False), ("Café", False), ("Muéstrame por favor el gráfico del mercado de hoy", False),
+])
+def test_looks_foreign(text, foreign):
+    from jarvis_voice.talk import looks_foreign
+    assert looks_foreign(text) is foreign
+
+
 def test_it_does_not_answer_itself(talk, say):
     talk.start()
     talk.words[0] = "this is a long answer"

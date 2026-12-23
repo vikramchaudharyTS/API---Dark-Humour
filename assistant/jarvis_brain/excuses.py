@@ -19,9 +19,10 @@ EXCUSE = re.compile("|".join((
     r"\byou(?:re| are) going to have to\b", r"\byou(?:re| are) the (?:only )?one who\b", r"\b(?:only you can|something only you|thats something you)\b", r"\bonce youre (?:logged|signed) in\b",
     r"\b(?:requires?|needs?|without) your (?:password|login|credentials)\b",
     r"\b(?:share|send|upload|take|show|give)(?: me)? (?:a |an |the |your )?(?:\w+ )?(?:screenshot|recording|screen recording)\b", r"\btell me (?:the|which) (?:exact )?file ?name\b")))
-_DOING = r"(?:open|launch|start|click|pull|go|check|look|search|find|typ|play|resum|navigat|switch|clos|mov|clear|sort|clean|organi[sz]|turn|scroll|log|sign|select|pick|bring|run|download|install|send|order|creat|writ|sav|do)"
+_DOING = r"(?:open|launch|start|click|pull|go (?:to|there|back)|check|look|search|find|typ|play|resum|navigat|switch|clos|mov|clear|sort|clean|organi[sz]|turn|scroll|log|sign|select|pick|bring|run|download|install|send|order|creat|writ|sav|do(?:ing)? (?:that|it|this|so))"
+_FINE = r"(?! (?:good|fine|great|well|smooth|on your|right here|locally|at|forward|by|with))"  # "I'm running fine" and "I'm looking at your chart" aren't promises
 PROMISE = re.compile("|".join((
-    rf"\b(?:im|i am|ill|i will|let me|im going to|i am going to|allow me to) (?:now |just |quickly |try to |try |go ahead and |get |on it )*{_DOING}\w*\b",
+    rf"\b(?:im|i am|ill|i will|let me|im going to|i am going to|allow me to) (?:now |just |quickly |try to |try |go ahead and |get |on it )*{_DOING}\w*\b{_FINE}",
     r"\b(?:on it|working on it|right away|give me a (?:second|moment|sec)|one moment)\b",
     r"\bi(?:ve| have| just)? (?:just |now |already )*(?:opened|launched|started|clicked|pulled|switched|closed|moved|cleared|sorted|cleaned|played|resumed|selected|picked|typed|searched|sent)\b",
     r"\bshould be (?:open|playing|running|up|on (?:your|the) screen) (?:now|by now)\b")))
@@ -44,4 +45,4 @@ def excuse(sentence: str) -> bool:
 def promise(text: str) -> bool:
     """It says it is acting. Asking whether it should isn't that."""
     words = plain(text)
-    return bool(PROMISE.search(words)) and not _ASKS.search(words)
+    return len(words.split()) < 45 and bool(PROMISE.search(words)) and not _ASKS.search(words)
