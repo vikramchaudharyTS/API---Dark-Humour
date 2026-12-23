@@ -173,7 +173,7 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
                      obj([], title=SHORT, do={"type": "string", "enum": ["front", "close", "minimize", "maximize", "main screen", "second screen"]})),
     "pc.folder": _pc("Show a folder in File Explorer and list it exactly in the order the owner sees it, with dates and what they selected. path: leave it out for the folder that is open now, or a name like Downloads. "
                      "sort: only to sort it for them.", obj([], path=PATH, sort={"type": "string", "enum": ["newest", "oldest", "name", "largest", "smallest", "type"]})),
-    "pc.file": _pc("Open a file on the owner's screen, in the app it usually opens in: a document, picture, PDF, song or video. path: as files_list or pc_folder gives it.", obj(path=PATH)),
+    "pc.file": _pc("Open a file on the owner's screen, in the app it usually opens in, and see what's in it: a document, picture, PDF, song or video. path: as files_list or pc_folder gives it.", obj(path=PATH)),
     "pc.wait": _pc("Wait while something loads, then look again.", obj([], seconds={"type": "integer", "minimum": 1, "maximum": 30})),
     # --- Screen: same names and inputs as Claude's computer toolset ------------------
     "screen.screenshot": _screen(obj()),

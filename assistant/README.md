@@ -53,7 +53,7 @@ The cross only hides the window. The icon near the clock (maybe behind the ^ arr
 | "Turn on the webcam", "how's my outfit?" | The same, through the webcam |
 | "Open Netflix in Chrome, pick my profile and resume Friends" | He opens it, looks what's there, clicks, and goes on until it plays. If it's already open in a tab, he goes to that tab |
 | "What's the latest thing I downloaded?", "sort this folder, newest first" | He looks in the folder, or in the File Explorer window you have open, in the order you see it |
-| "Open that PDF", "what does it say?" | He opens it on the screen, or reads it himself: PDF, Word, Excel, PowerPoint, pictures and text |
+| "Open that PDF", "what does it say?" | He opens it on your screen and reads it at the same time: PDF, Word, Excel, PowerPoint, pictures and text |
 | "Put the PDFs in one folder", "throw away the old installers" | He shows you the full list of files first. Your PIN approves the whole list once. What he throws away goes to a dated folder you can get it back from |
 | "Close the Slack tab", "open the Bluetooth settings", "what's using my memory?" | He closes only that tab, opens that page of Windows Settings, and tells you which programs use the most |
 

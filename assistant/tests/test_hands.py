@@ -1,5 +1,7 @@
 """Jarvis's hands on a pretend desktop: a browser with a few pages, a chat and a terminal. The real thing is in tests/windows/hands.py."""
 
+import base64
+import io
 import threading
 
 import pytest
@@ -310,10 +312,24 @@ def test_he_opens_a_file_on_the_screen(gate, allowed, desk, downloads):
         desk.front = "reader"
     desk.start = start_and_show
     outcome = allowed("pc.file", path="~/Downloads/invoice march")
-    assert outcome["status"] == "done" and desk.did[-1] == ("start", "invoice march.pdf") and "Opened invoice march.pdf" in outcome["output"]["note"]
+    assert outcome["status"] == "done" and desk.did[-1] == ("start", "invoice march.pdf") and "Opened the file" in outcome["output"]["note"]
     assert "there is no" in str(allowed("pc.file", path="~/Downloads/zebra.pdf"))
     assert allowed("pc.file", path="~/.ssh/id.pdf")["status"] == "denied"
     assert allowed("pc.file", path="~/elsewhere.pdf")["status"] in ("pending", "failed")
+
+
+def test_opening_a_file_shows_him_what_is_in_it(gate, allowed, desk, downloads, monkeypatch):
+    from fakes import pdf
+
+    monkeypatch.setattr(hands_module.Hands, "_something_new", lambda self, *a: True)
+    (downloads / "invoice march.pdf").write_bytes(pdf("Total 1,250 rupees"))
+    Image.new("RGB", (900, 500), "red").save(downloads / "chart.png")
+    (downloads / "song.mp3").write_bytes(b"x")
+    seen = allowed("pc.file", path="~/Downloads/invoice march.pdf")["output"]
+    assert "1,250 rupees" in seen["text"] and "invoice march.pdf" in seen["text"] and "invoice" not in seen["note"]
+    seen = allowed("pc.file", path="~/Downloads/chart.png")["output"]
+    assert Image.open(io.BytesIO(base64.b64decode(seen["image"]))).size == (900, 500) and "the picture itself" in seen["note"]
+    assert "Check below" in allowed("pc.file", path="~/Downloads/song.mp3")["output"]["note"]
 
 
 @pytest.mark.parametrize("name", ["setup.exe", "run me.bat", "invoice.pdf.exe", "macro.docm", "link.lnk"])
@@ -420,7 +436,7 @@ def test_he_is_told_that_something_plays(allowed, desk):
     allowed("pc.open", what="Netflix", browser="chrome")
     for target in ("unofficial Vikram", "Friends"):
         assert "playing" not in allowed("pc.click", target=target)["output"]["note"]
-    assert "Something is playing here now" in allowed("pc.click", target="Resume")["output"]["note"]
+    assert "It is playing right now" in allowed("pc.click", target="Resume")["output"]["note"]
 
 
 def test_warming_up_is_something_the_model_accepts(jarvis):

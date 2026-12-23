@@ -13,6 +13,7 @@ import re
 import socket
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -155,8 +156,8 @@ def _listed(folder: Folder) -> tuple[list[str], str]:
 
 
 class Hands:
-    def __init__(self, apps, desk):
-        self._apps, self._desk = apps, desk  # apps: starts programs by name, see computer.py
+    def __init__(self, apps, desk, read=lambda path: ""):
+        self._apps, self._desk, self._read = apps, desk, read  # apps: starts programs by name, see computer.py. read: what is in a file, see files.py
         self._window: Window | None = None
         self._things: list[Thing] = []
         self._area, self._seen = (0, 0, 1, 1), 0.0
@@ -236,7 +237,7 @@ class Hands:
         except (OSError, RuntimeError):
             image = {}
         if any(t.kind == "button" and _plain(t.words).startswith("pause") for t in self._things):
-            note += " Something is playing here now; its button says Pause."
+            note += " It is playing right now, it isn't paused: the button says Pause because pressing it would pause it."
         return {"note": note, "text": self._describe(find), **image}
 
     def _settle(self, longest: float = 2.5, still: float = 0.35) -> None:
@@ -606,9 +607,23 @@ class Hands:
 
     def file(self, path: str) -> dict:
         before = {w.handle: w.title for w in self._desk.windows()}
+        pool = ThreadPoolExecutor(1)
+        reading = pool.submit(self._read, path)  # in the meantime: "open it" nearly always means "and tell me what's in it"
         self._desk.start(path)
         opened = self._something_new(before, Path(path).stem)
-        return self._after(f"Opened {Path(path).name}. Check below that it's there." if opened else f"Windows is still opening {Path(path).name}. Look again in a few seconds.", 5, 0.5)
+        note = "Opened the file on the owner's screen." if opened else "Windows is still opening the file; it comes to the screen in a few seconds."
+        try:
+            inside = reading.result(4)
+        except Exception:  # a song, a video, or something without words
+            inside = ""
+        pool.shutdown(wait=False)
+        if not inside:
+            return self._after(note + " Check below that it's there." * opened, 5, 0.5)
+        self._look(self._front())
+        where = f"File: {Path(path).name}\nIn front now: {_short(self._window.title, 120)}\n"
+        if isinstance(inside, dict):
+            return {**inside, "note": note + " This is the picture itself. Tell the owner what you see in it.", "text": where + inside.get("text", "")}
+        return {"note": note + " Below is what it says.", "text": where + inside[:MAX_TEXT]}
 
     def _running(self, what: str) -> dict | None:
         """The window of that app, if it is open."""

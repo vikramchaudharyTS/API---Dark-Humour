@@ -71,7 +71,7 @@ def build(config: Config, store: Store | None = None, desk=None) -> Gate:
         expose("screen", Screen())
         if WINDOWS or desk:
             apps = Computer(config)
-            hands = Hands(apps, desk or Desk())
+            hands = Hands(apps, desk or Desk(), Files(config).read)
             if WINDOWS:
                 threading.Thread(target=_warm, args=(apps,), daemon=True, name="which apps are there").start()
             expose("pc", hands)
