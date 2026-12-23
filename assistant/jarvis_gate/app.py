@@ -6,6 +6,7 @@ import sys
 
 from .config import Config
 from .connectors import demo, youtube
+from .connectors.camera import Camera
 from .connectors.computer import Computer, Mac, Screen
 from .connectors.files import Files
 from .connectors.phone import Phone
@@ -57,6 +58,8 @@ def build(config: Config, store: Store | None = None) -> Gate:
         expose("screen", Screen())
     if config.phone_enabled:
         expose("phone", Phone(config.phone_serial))
+    if config.camera_enabled:
+        expose("camera", Camera())
     if config.youtube_enabled or config.demo:
         expose("youtube", demo.DemoYouTube(config) if config.demo else youtube.YouTube(config))
         previews["youtube.upload"] = lambda videos: youtube.upload_preview(videos, config.youtube_audited or config.demo)

@@ -24,12 +24,15 @@ api_hash = ""
 enabled = false
 audited = false                   # true once Google has approved your API project; until then uploads stay locked private
 
-[screen]                          # mouse, keyboard and screenshots on this computer
-enabled = false
+[screen]                          # let Jarvis use the mouse, keyboard and see the screen (he asks the first time)
+enabled = true
 
 [phone]                           # Android with USB debugging on
 enabled = false
 serial = ""                       # only needed with several devices (adb devices)
+
+[camera]                          # let Jarvis take a still photo through the webcam (he asks every time)
+enabled = true
 
 [video]
 whisper_model = "small"           # tiny, base, small, medium, large-v3

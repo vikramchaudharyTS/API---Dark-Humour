@@ -129,12 +129,17 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
     # --- Files --------------------------------------------------------------------
     "files.list": Rule(A, "List a folder.", obj(path=PATH), private=True),
     "files.read": Rule(A, "Read a text file.", obj(path=PATH), private=True, untrusted=True),
+    "files.image": Rule(A, "Look at an image file, like a screenshot or a photo, so you can see what's in it.", obj(path=PATH), private=True, untrusted=True),
     "files.write": Rule(A, "Write a text file. Automatic inside the workspace, asks elsewhere.",
                         obj(path=PATH, text={"type": "string", "maxLength": 500_000})),
     "files.trash": Rule(K, "Move a file or folder to Jarvis's trash folder. Nothing is deleted for good.", obj(path=PATH)),
     # --- This computer --------------------------------------------------------------
     "computer.open_app": Rule(G, "Open an application by name.", obj(name=SHORT), scope="name", max_grant_minutes=60 * 24),
     "computer.open_url": Rule(K, "Open a web address in the owner's browser.", obj(url={"type": "string", "minLength": 8, "maxLength": 2000})),
+    "computer.open_url_in": Rule(K, "Open a web address in a browser the owner names (e.g. Chrome), even when it isn't the default one.",
+                                 obj(url={"type": "string", "minLength": 8, "maxLength": 2000}, app=SHORT)),
+    "computer.move_window": Rule(G, "Move the active window to another monitor: next, left, right, primary or secondary.",
+                                 obj(where={"type": "string", "enum": ["next", "left", "right", "primary", "secondary"]}), max_grant_minutes=60 * 24),
     "mac.run_shortcut": Rule(G, "Run one of the owner's Apple Shortcuts by exact name. Also the way to do things on an iPhone.",
                              obj(["name"], name=SHORT, input=STR), scope="name", max_grant_minutes=60 * 24, controls_ui=True),
     "mac.list_shortcuts": Rule(A, "List the owner's Apple Shortcuts.", obj()),
@@ -170,6 +175,9 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
     "phone.type": _phone("Type text on the phone (plain ASCII only).", obj(text=STR)),
     "phone.key": _phone("Press a phone button.", obj(key={"type": "string", "enum": ["home", "back", "recents", "enter", "power", "volume_up", "volume_down"]})),
     "phone.open_app": _phone("Open an Android app by package name, e.g. com.google.android.youtube.", obj(package=SHORT)),
+    # --- Webcam: one still picture of what's in front of the computer -------------------
+    "camera.look": Rule(G, "Take one picture through the webcam to see what's in front of it.", obj(),
+                        group="camera", max_grant_minutes=30, private=True, untrusted=True),
     # --- Web --------------------------------------------------------------------------
     "web.search": Rule(A, "Search the web. Returns results with the fitting lines from the first pages. news=true for current events.",
                        obj(["query"], query={"type": "string", "minLength": 1, "maxLength": 300}, news=BOOL), untrusted=True),

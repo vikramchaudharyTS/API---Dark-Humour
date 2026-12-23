@@ -125,7 +125,7 @@ def test_everything_that_sends_publishes_or_controls_asks():
     free = {name for name, rule in RULES.items() if rule.level is Level.AUTO}
     assert free == {
         "telegram.unread", "telegram.find_chat", "telegram.read", "youtube.channel", "youtube.videos", "youtube.analytics",
-        "video.probe", "video.transcribe", "video.improve", "video.make_shorts", "files.list", "files.read", "files.write",
+        "video.probe", "video.transcribe", "video.improve", "video.make_shorts", "files.list", "files.read", "files.image", "files.write",
         "mac.list_shortcuts", "web.search", "web.weather", "web.fetch", "owner.notify",
     }
 

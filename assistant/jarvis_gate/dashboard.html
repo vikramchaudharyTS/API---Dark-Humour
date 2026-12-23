@@ -125,6 +125,7 @@ body.asking #words,body.asking #dock,body.gated #words,body.gated #dock{opacity:
     <h3>Listening</h3>
     <div class="line"><span>Listen for "Hey Jarvis"<small>Also when this window is closed</small></span><button class="switch" role="switch" id="s_listen" aria-label="Listen for Hey Jarvis"></button></div>
     <div class="line"><span>Speak out loud<small>Off: answers only on screen</small></span><button class="switch" role="switch" id="s_speak" aria-label="Speak out loud"></button></div>
+    <div class="line"><span>Speak up on his own<small>Brings things up when you're nearby and it's quiet</small></span><button class="switch" role="switch" id="s_initiative" aria-label="Speak up on his own"></button></div>
     <div class="line"><span>Start with Windows</span><button class="switch" role="switch" id="s_login" aria-label="Start with Windows"></button></div>
   </div>
 </aside>
@@ -189,7 +190,7 @@ function auditRow(a){
 }
 function settings(s){
   const t=s.talk;$('mic').hidden=$('hush').hidden=!t;if(!t)return;
-  for(const [id,on] of [['s_listen',t.listen],['s_speak',t.speak],['s_login',t.login]])$(id).setAttribute('aria-checked',on);
+  for(const [id,on] of [['s_listen',t.listen],['s_speak',t.speak],['s_initiative',t.initiative],['s_login',t.login]])$(id).setAttribute('aria-checked',on);
   const box=$('voices');
   if(box.childElementCount!==t.voices.length)box.replaceChildren(...t.voices.map(v=>{
     const b=make('button','voice'),n=make('span','',v.name);n.append(make('small','',v.about));b.type='button';b.dataset.v=v.id;b.setAttribute('role','radio');
@@ -270,7 +271,7 @@ const page=p=>{for(const b of $('tabs').querySelectorAll('[role=tab]')){b.setAtt
 $('tabs').onclick=e=>{if(e.target.dataset.p)page(e.target.dataset.p)};
 const side=on=>{$('side').classList.toggle('open',on);document.body.classList.toggle('side',on)};
 $('more').onclick=()=>{side(true);page('log')};$('shut').onclick=()=>side(false);
-for(const [id,what] of [['s_listen','listen'],['s_speak','speak'],['s_login','login']])$(id).onclick=async()=>{await talk(what);poll()};
+for(const [id,what] of [['s_listen','listen'],['s_speak','speak'],['s_initiative','initiative'],['s_login','login']])$(id).onclick=async()=>{await talk(what);poll()};
 addEventListener('keydown',e=>{if(e.key==='Escape')side(false)});
 
 /* --- the presence: 14,000 points of light --- */

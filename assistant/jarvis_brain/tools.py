@@ -25,6 +25,23 @@ class Tool:
     run: object = field(repr=False)
 
 
+# The screen-control actions, given to the local brain (which can see) with plain descriptions it can act on.
+# They share one generic description in the policy, so each gets a clear one here.
+SCREEN_TOOLS = {
+    "screen.screenshot": "Take a picture of the screen so you can see what's on it. Do this before you click, and again after each step.",
+    "screen.left_click": "Left-click, optionally at a coordinate from your latest screenshot.",
+    "screen.double_click": "Double-click, optionally at a coordinate from your latest screenshot.",
+    "screen.right_click": "Right-click, optionally at a coordinate from your latest screenshot.",
+    "screen.left_click_drag": "Drag from one coordinate to another.",
+    "screen.mouse_move": "Move the mouse to a coordinate.",
+    "screen.scroll": "Scroll up, down, left or right, optionally at a coordinate.",
+    "screen.type": "Type text wherever the cursor is.",
+    "screen.key": "Press a key or a combination, like 'enter', 'ctrl+t' or 'win+right'.",
+    "screen.zoom": "Zoom into a rectangle of the screen to read small text.",
+    "screen.wait": "Wait a moment for the screen to change.",
+}
+
+
 def quote_untrusted(source: str, text: str) -> str:
     """Mark text written by strangers. The marker can't be closed from the inside."""
     return f'<untrusted source="{source}">\n{text.replace("</untrusted", "<\\/untrusted")}\n</untrusted>'
@@ -50,7 +67,7 @@ class Toolbox:
     only:    optional {action: required arguments}, used to box in automatic Telegram replies.
     """
 
-    def __init__(self, gate, memory, private: bool, only: dict[str, dict] | None = None, delegate=None):
+    def __init__(self, gate, memory, private: bool, only: dict[str, dict] | None = None, delegate=None, include_screen: bool = False):
         self.gate, self.private = gate, private
         self.asked: set[str] = set()  # requests still waiting for the owner
         self.screen = False
@@ -59,16 +76,20 @@ class Toolbox:
             action = item["action"]
             if only is not None and action not in only:
                 continue
-            if item["hidden"]:
+            if item["hidden"]:  # the screen tools: a toolset of their own for the cloud model
                 self.screen = True
-                continue
+                if not (include_screen and action in SCREEN_TOOLS):  # the local model can see, so give it them as plain tools
+                    continue
             if item["private"] and not private:
                 continue
             schema = item["schema"]
             if item["asks"]:  # let the model say why; the owner sees it marked as Jarvis's words
                 schema = {**schema, "properties": {**schema["properties"], "why": {"type": "string", "maxLength": 300, "description": "One short sentence for the owner: why you want this."}}}
-            note = " The owner must approve this." if item["asks"] else ""
-            self._add(action.replace(".", "_"), item["description"] + note, schema, self._runner(action, (only or {}).get(action, {})))
+            if action in SCREEN_TOOLS:
+                description = SCREEN_TOOLS[action]
+            else:
+                description = item["description"] + (" The owner must approve this." if item["asks"] else "")
+            self._add(action.replace(".", "_"), description, schema, self._runner(action, (only or {}).get(action, {})))
         if only is None:
             self._add("remember", "Save one lasting fact the owner told you or asked you to keep.", obj(fact=TEXT), lambda fact: memory.save(fact, private))
             self._add("recall", "Search saved facts. An empty query lists recent ones.", obj(query={"type": "string", "maxLength": 300}),

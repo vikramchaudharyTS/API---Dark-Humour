@@ -76,9 +76,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.13"}
       - run: pip install -q -r deploy/windows/requirements.in && pip install -q --no-deps openwakeword==0.4.0
-      - run: |
-          Get-Command winget -ErrorAction SilentlyContinue | Format-List Source
-          "{0} cores, {1:N0} GB memory" -f $env:NUMBER_OF_PROCESSORS, ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+      - run: '"{0} cores, {1:N0} GB memory" -f $env:NUMBER_OF_PROCESSORS, ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)'
         shell: pwsh
       - run: python -m jarvis_voice.pocket bin
-      - run: python -X utf8 -u tests/windows/talk.py qwen3.5:4b
+      - run: python -X utf8 -m jarvis_windows.model bin   # the engine that runs the brain
+      - run: python -X utf8 -u tests/windows/talk.py qwen3.5-4b

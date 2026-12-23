@@ -13,7 +13,7 @@ pytest.importorskip("onnxruntime")
 
 from jarvis_voice.mouth import Mouth, for_speaking  # noqa: E402
 from jarvis_voice.sound import OUT, TICK, VOICE, Echo, Player  # noqa: E402
-from jarvis_voice.talk import Talk, is_echo, without_wake_word  # noqa: E402
+from jarvis_voice.talk import Talk, is_echo, looks_finished, without_wake_word  # noqa: E402
 from jarvis_voice.wake import BLOCK, RATE  # noqa: E402
 
 
@@ -181,6 +181,44 @@ def test_going_on_after_the_end_makes_it_one_question(talk, say):
     talk.start()
     talk.play([*say("What is the weather in London?", after=1.2), *say("and in Paris?", before=0.1, after=1.5)])
     assert talk.happened[-1] == ("what time is it?", True) and talk.heard[-1] > talk.heard[0] + 0.5
+
+
+@pytest.mark.parametrize("text,finished", [
+    ("Turn off the lights.", True), ("What time is it?", True), ("Stop!", True),  # it comes to a stop
+    ("What is the weather today", True), ("Can you open Chrome", True),           # a clear question, no "?" needed
+    ("Send a message to", False), ("Book a table for eight and", False),          # trailing preposition / joining word
+    ("Remind me to call him, um", False), ("I was thinking that", False),         # a filler, a dangling clause
+    ("the meeting is at", False), ("I want to go home", None), ("tell him yes", None),  # plain half-sentences: can't tell
+])
+def test_looks_finished_reads_the_ending(text, finished):
+    assert looks_finished(text) is finished
+
+
+def test_a_pause_on_a_joining_word_does_not_cut_in(talk, say):
+    """You end on "and ..." and pause to think: it should wait, not jump in, and in the end
+    hear the whole thing as one request even though the model guessed you were done."""
+    talk._turn = lambda sound: 0.9  # the model thinks you've stopped; the trailing word says otherwise
+    talk._transcribe = lambda sound: talk.heard.append(len(sound) / RATE) or (
+        "Book a table for eight and" if len(talk.heard) == 1 else "Book a table for eight and a taxi home.")
+    talk.happened.append("start")
+    talk.pace = 0.008
+    talk.start()
+    talk.play(say("Book a table for eight and", after=0.8))
+    assert talk.happened == ["start"]  # a short silence after "and" is not the end
+    talk.play(say("a taxi home.", before=0.1, after=1))
+    assert talk.happened == ["start", ("Book a table for eight and a taxi home.", True)]
+    assert talk.heard[1] > talk.heard[0]  # the second time round it heard the whole sentence
+
+
+def test_a_finished_question_is_answered_promptly(talk, say):
+    """A clear question answers itself after a short pause: it does not sit through the long
+    "still thinking" wait for a word that is never coming, even with no "?" in the text."""
+    talk._transcribe = lambda sound: talk.heard.append(len(sound) / RATE) or "What is the weather today"
+    talk.start()
+    began = time.monotonic()
+    talk.play(say("What is the weather today", after=0.9))
+    assert talk.happened == [("What is the weather today", False)]
+    assert len(talk.heard) == 1 and time.monotonic() - began < 2  # answered in one go, not after the long wait
 
 
 def test_the_player_knows_what_was_heard():

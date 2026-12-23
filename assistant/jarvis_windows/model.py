@@ -1,24 +1,58 @@
-"""Keeps the local language model ready: installs and starts Ollama, downloads the model once."""
+"""Keeps Jarvis's own brain ready: downloads the language model once and runs it, here on this PC.
+
+The engine is llama.cpp's server (MIT License); it comes with the installer and only answers to this
+computer. The model files (Qwen3.5, Apache-2.0, https://huggingface.co/Qwen) are downloaded once. Nothing
+leaves the machine. Any other server that speaks the "chat completions" language could stand in for this.
+"""
 
 from __future__ import annotations
 
-import json
-import os
+import http.client
 import shutil
 import subprocess
 import threading
 import time
-import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from jarvis_common.fetch import Part, fetch
 from jarvis_common.system import NO_WINDOW, end_with_me
 
-OLLAMA = Part("https://github.com/ollama/ollama/releases/download/v0.40.25/OllamaSetup.exe", "OllamaSetup.exe", 2108669680,
-              "60604424688d1f4faf091db6fc83b7c995124f2f5880ef49385108cd8fad2489")
-WINGET = ["winget", "install", "--id", "Ollama.Ollama", "-e", "--source", "winget", "--silent",
-          "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]
+# The engine: one small Windows build that uses the graphics card through Vulkan (any make) and
+# falls back to the processor when there is none. It ships inside the installer.
+ENGINE = Part("https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-win-vulkan-x64.zip",
+              "engine.zip", 30696248, "77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07")
+
+_HF = "https://huggingface.co/{repo}/resolve/{rev}/{name}"
+
+
+def _part(repo: str, rev: str, name: str, size: int, sha256: str) -> Part:
+    return Part(_HF.format(repo=repo, rev=rev, name=name), name, size, sha256)
+
+
+@dataclass(frozen=True)
+class Brain:
+    """One language model: the weights and, for looking at pictures, the vision part."""
+    label: str
+    weights: Part
+    vision: Part
+
+
+_QWEN4 = ("unsloth/Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523")
+_QWEN9 = ("unsloth/Qwen3.5-9B-GGUF", "3885219b6810b007914f3a7950a8d1b469d598a5")
+_QWEN27 = ("unsloth/Qwen3.5-27B-GGUF", "3221f178a6b842d04f1fb42f1c413534adcc0a6a")
+
+MODELS = {
+    "qwen3.5-4b": Brain("Qwen 4B", _part(*_QWEN4, "Qwen3.5-4B-UD-Q4_K_XL.gguf", 2912109728, "b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7"),
+                        _part(*_QWEN4, "mmproj-F16.gguf", 672423616, "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864")),
+    "qwen3.5-9b": Brain("Qwen 9B", _part(*_QWEN9, "Qwen3.5-9B-UD-Q4_K_XL.gguf", 5966095584, "6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293"),
+                        _part(*_QWEN9, "mmproj-F16.gguf", 918166080, "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f")),
+    "qwen3.5-27b": Brain("Qwen 27B", _part(*_QWEN27, "Qwen3.5-27B-UD-Q4_K_XL.gguf", 17621125024, "13cb6228344898afa50d963c02ae0d991ae25094eea8837db8d0e452e91c5888"),
+                         _part(*_QWEN27, "mmproj-F16.gguf", 927607040, "458bc46d8f275866fde5d88c9c554d9d462a6e8e3a028090d9850e17ab6a1217")),
+}
+DEFAULT = "qwen3.5-9b"
 
 
 @dataclass
@@ -39,83 +73,75 @@ class Step:
 
 
 class Model:
-    def __init__(self, brain, step: Step, folder: Path):
-        self._url, self.name = brain.local_url.rstrip("/"), brain.local_model
-        self._step, self._folder = step, folder
+    """Downloads the model into the data folder, then runs the engine on it and keeps it alive."""
+
+    def __init__(self, brain, step: Step, folder: Path | None, engine: str | Path = ""):
+        self._cfg, self._step = brain, step
+        self._files = MODELS.get(brain.local_model, MODELS[DEFAULT])
+        self.name = self._files.label
+        self._home = (Path(folder) / "model") if folder else Path(".")
+        self._engine = Path(engine) if engine else Path(__file__).resolve().parents[1] / "bin" / "engine" / "llama-server.exe"
+        url = urlsplit((brain.local_url or "http://127.0.0.1:8779").rstrip("/"))
+        self._port = url.port or 8779
+        self._process: subprocess.Popen | None = None
+        self._lock = threading.Lock()
         self.ready = threading.Event()
 
-    def _call(self, path: str, body: dict | None = None, timeout: float = 5):
-        data = None if body is None else json.dumps(body).encode()
-        return urllib.request.urlopen(urllib.request.Request(self._url + path, data, {"Content-Type": "application/json"}), timeout=timeout)
+    # --- the running engine ----------------------------------------------------------
+    def _health(self, timeout: float = 4) -> int:
+        link = http.client.HTTPConnection("127.0.0.1", self._port, timeout=timeout)
+        try:
+            link.request("GET", "/health")
+            return link.getresponse().status
+        finally:
+            link.close()
 
     def running(self) -> bool:
         try:
-            with self._call("/api/version"):
-                return True
+            return self._health() == 200
         except OSError:
             return False
 
-    @staticmethod
-    def _program() -> str | None:
-        program = Path(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
-        return str(program) if program.exists() else shutil.which("ollama")
+    def _command(self, weights: Path, vision: Path) -> list[str]:
+        return [str(self._engine), "--model", str(weights), "--mmproj", str(vision), "--host", "127.0.0.1",
+                "--port", str(self._port), "--ctx-size", str(self._cfg.local_context), "--jinja", "--no-webui",
+                "--no-slots", "--no-warmup", "-fit", "on", "-ngl", "auto"]
 
-    def _wait(self, seconds: float) -> bool:
-        until = time.monotonic() + seconds
-        while time.monotonic() < until:
+    # --- getting ready ----------------------------------------------------------------
+    def _download(self) -> tuple[Path, Path]:
+        total = self._files.weights.size + self._files.vision.size
+        if self._home.parent.exists() and shutil.disk_usage(self._home.parent).free < total + 3e9:
+            raise RuntimeError(f"There isn't enough space on your drive. Free up about {round((total + 3e9) / 1e9)} GB")
+        self._step.show(f"my brain, {self.name}", total)
+        done, paths = 0, []
+        for part in (self._files.weights, self._files.vision):
+            paths.append(fetch(part, self._home, lambda got, base=done: self._step.progress(base + got)))
+            done += part.size
+        return paths[0], paths[1]
+
+    def _start(self, weights: Path, vision: Path) -> None:
+        with self._lock:
             if self.running():
-                return True
-            time.sleep(0.5)
-        return False
-
-    def _install(self) -> None:
-        self._step.show("1 of 2: Ollama, which runs the model", OLLAMA.size)
-        if shutil.disk_usage(self._folder).free < 5e9:
-            raise RuntimeError("There isn't enough space on your drive. Free up about 15 GB")
-        try:
-            setup = fetch(OLLAMA, self._folder / "download", self._step.progress)
-            self._step.show("1 of 2: installing Ollama")
-            subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"], creationflags=NO_WINDOW, timeout=1800)
-        except (OSError, subprocess.SubprocessError) as err:
-            print(f"Ollama directly: {err}")
-        if not self._program() and shutil.which("winget"):
-            self._step.show("1 of 2: installing Ollama through Windows")
-            subprocess.run(WINGET, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW, timeout=3600)
-        if not self._program():
-            raise RuntimeError("Installing Ollama didn't work. Install it from ollama.com/download, I'll do the rest")
-        shutil.rmtree(self._folder / "download", ignore_errors=True)
-
-    def _start(self) -> None:
-        if not self._program():
-            self._install()
-        if self._wait(6):  # it also starts by itself, after installing and with Windows
-            return
-        self._step.show("starting")
-        program = subprocess.Popen([self._program(), "serve"], creationflags=NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        end_with_me(program)
-        if not self._wait(60):
-            raise RuntimeError("Ollama doesn't start. Try opening it from the Start menu")
-
-    def _download(self) -> None:
-        with self._call("/api/tags") as answer:
-            names = {m["name"] for m in json.load(answer)["models"]}
-        if self.name in names or f"{self.name}:latest" in names:
-            return
-        self._step.show(f"2 of 2: the model, {self.name}")
-        with self._call("/api/pull", {"model": self.name}, timeout=600) as lines:
-            for line in lines:
-                news = json.loads(line)
-                if "error" in news:
-                    raise RuntimeError(f"Downloading {self.name} failed: {news['error']}")
-                if (total := news.get("total", 0)) >= self._step.total:  # the big file, not the small ones around it
-                    self._step.total, self._step.done = total, news.get("completed", 0)
-                elif news.get("status", "").startswith("verifying"):
-                    self._step.doing = "checking the download"
+                return
+            if not self._engine.exists():
+                raise RuntimeError("my engine is missing; reinstalling Jarvis fixes this")
+            self._step.show("starting")
+            log = open(self._home / "brain-engine.log", "wb")
+            self._process = subprocess.Popen(self._command(weights, vision), cwd=str(self._engine.parent),
+                                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, creationflags=NO_WINDOW)
+            end_with_me(self._process)
+            for _ in range(2400):  # loading a large model into the graphics card can take a few minutes
+                if self._process.poll() is not None:
+                    raise RuntimeError("my brain stopped while starting: " + (self._home / "brain-engine.log").read_text(errors="replace")[-400:])
+                if self.running():
+                    return
+                time.sleep(0.5)
+            raise RuntimeError("my brain is taking too long to start")
 
     def prepare(self) -> None:
         if not self.running():
-            self._start()
-        self._download()
+            weights, vision = self._download()
+            self._start(weights, vision)
         self._step.ready, self._step.problem = True, ""
         self.ready.set()
 
@@ -124,7 +150,21 @@ class Model:
         while True:
             try:
                 self.prepare()
-            except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as err:
+            except (OSError, RuntimeError, ValueError) as err:
                 print(f"model: {type(err).__name__}: {err}")
                 self._step.problem = f"{err}." if isinstance(err, RuntimeError) else "The download stopped. Is the internet working? I'm trying again."
             time.sleep(30 if self.ready.is_set() else 10)
+
+
+if __name__ == "__main__":  # build.sh / CI: python -m jarvis_windows.model FOLDER puts the engine in FOLDER/engine
+    import sys
+
+    into = Path(sys.argv[1]) / "engine"
+    into.mkdir(parents=True, exist_ok=True)
+    package = fetch(ENGINE, into.parent)
+    with zipfile.ZipFile(package) as files:
+        for name in files.namelist():
+            if not name.endswith("/"):
+                (into / Path(name).name).write_bytes(files.read(name))
+    package.unlink()
+    print("engine:", len(list(into.iterdir())), "files in", into)

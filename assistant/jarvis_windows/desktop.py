@@ -21,16 +21,21 @@ from .model import Model, Step
 
 # Short things you say that don't need any thinking. Each may be mixed with "okay", "Jarvis" and the like.
 _FILLER = r"ok|okay|alright|all right|great|perfect|cool|nice|good|well|and|then|yes|yeah|no|nope|please|hey|jarvis"
-_HUSH = r"stop(?: it| talking| that)?|be quiet|quiet|shut up|never ?mind|cancel(?: that)?|(?:thats )?enough|wait|hold on|nothing"
+# "Be quiet and stay quiet" — he goes silent and doesn't speak again until let back in (see _GO).
+_SILENCE = r"shut (?:(?:the )?(?:fuck|fucking|hell|heck|hecking) )?up|shut it|stfu|shush|shh+|zip it|pipe down|be quiet|quiet|stop talking"
+# Softer: stop the current thing, but no lasting mute.
+_HUSH = r"stop(?: it| that)?|never ?mind|cancel(?: that)?|(?:thats )?enough|wait|hold on|nothing"
 _THANKS = r"thanks(?: a lot| so much)?|thank you(?: so much| very much)?|cheers"
 _BYE = r"bye(?: bye)?|good ?bye|good ?night|(?:thats|that is|thatll be) (?:all|it)(?: for (?:now|today))?|go (?:back )?to sleep|see you(?: later| soon| tomorrow)?|talk (?:to you )?(?:later|soon)|nothing else"
+# After a "shut up" he stays silent until the owner lets him back in with one of these.
+_GO = r"go ahead|go on|you can (?:talk|speak|go|carry on)|your turn|okay (?:go|talk|you can talk)|im done|alright go|speak now"
 
 
 def _only(what: str, with_: str = _FILLER) -> re.Pattern:
     return re.compile(rf"(?:(?:{with_}) )*(?:{what})(?: (?:{with_}|{what}))*")
 
 
-HUSH, THANKS, BYE = _only(_HUSH), _only(_THANKS), _only(_BYE, f"{_FILLER}|{_THANKS}")
+HUSH, SILENCE, THANKS, BYE, GO_AHEAD = _only(_HUSH), _only(_SILENCE), _only(_THANKS), _only(_BYE, f"{_FILLER}|{_THANKS}"), _only(_GO)
 STOP_ALL = _only("emergency stop|(?:stop|shut down) everything")
 
 
@@ -49,7 +54,7 @@ class Desktop:
         self.model = None
         if brain.mode != "cloud":
             self.steps.append(Step("Brain"))
-            self.model = Model(brain, self.steps[-1], cfg.data_dir)
+            self.model = Model(brain, self.steps[-1], cfg.data_dir, cfg.code_dir / "bin/engine/llama-server.exe")
         self.room = room or Room(self._sound_problem, win.default_devices)
         self.voice = voice or Pocket(cfg.code_dir / "bin/pocket-tts.exe", cfg.data_dir / "voice", self._chosen_voice)
         self.mouth = Mouth(self.voice, self.room.player)
@@ -57,6 +62,9 @@ class Desktop:
         self.icon = self.window = None
         self._waiting = False  # you said or typed something and the answer isn't complete
         self._last_talk = 0.0
+        self._hushed = False  # you told him to be quiet; he stays silent until you let him back in
+        self._told_paused = False  # he's said "I'm stopped" once; he won't keep repeating it
+        self._last_nudge = 0.0  # when he last spoke up on his own
         self._problem, self._you, self._version = "", ("", 0), 0
         code = cfg.data_dir / "setup-code"
         code.unlink(missing_ok=True)  # written by the first version
@@ -82,8 +90,14 @@ class Desktop:
     def speaks(self) -> bool:
         return self.cfg.voice_enabled and self.store.get("speak", "1" if self.cfg.voice_speak else "0") == "1"
 
+    @property
+    def initiative(self) -> bool:
+        """Whether he may speak up on his own when you're around and it's quiet."""
+        return self.store.get("initiative", "1") == "1"
+
     def details(self) -> dict:
         talk = {"listen": self.listens, "speak": self.speaks, "login": win.starts_at_login(), "voice": self._chosen_voice(),
+                "initiative": self.initiative,
                 "voices": [{"id": key, "name": v.name, "about": v.about} for key, v in VOICES.items()]} if self.cfg.voice_enabled else None
         return {"talk": talk, "parts": [asdict(step) for step in self.steps]}
 
@@ -98,6 +112,8 @@ class Desktop:
             self.store.set("speak", "0" if self.speaks else "1")
             if not self.speaks:
                 self.mouth.hush()
+        elif what == "initiative":
+            self.store.set("initiative", "0" if self.initiative else "1")
         elif what == "login":
             win.start_at_login(not win.starts_at_login())
         elif what == "voice" and body.get("voice") in VOICES:
@@ -195,6 +211,7 @@ class Desktop:
     def _woken(self) -> None:
         self.room.speakers(True)
         self.room.player.chime()
+        self._hushed = False  # calling his name takes him off mute
         if self.gate.paused:
             return
         if time.monotonic() - self._last_talk > 240:
@@ -203,7 +220,7 @@ class Desktop:
 
     def _called(self) -> None:
         """Only "Hey Jarvis", and then nothing."""
-        self.say(random.choice(("Yes?", "I'm here.", "Go ahead.", "What's up?")))
+        self.say(random.choice(("Yes?", "I'm here.", "Go ahead.", "What's up?", "Yeah?", "Mm-hmm?", "Listening.", "What do you need?")))
 
     def _heard(self, text: str, interrupted: bool) -> None:
         self._you = (text, self._you[1] + 1)
@@ -216,7 +233,19 @@ class Desktop:
             self.gate.stop("voice")
             self.talk.answered() if self.talk else None
             self.say("Stopped. Nothing runs until you type your PIN.")
+        elif SILENCE.fullmatch(words):
+            # "Shut up" means shut up: cut the audio now and say nothing. Stay quiet until he's let back in.
+            self._hushed = True
+            self.mouth.hush()
+            self.talk.answered() if self.talk else None
+        elif self._hushed:
+            # He was told to be quiet. Only let a clear "go ahead" release him; otherwise keep silent.
+            if GO_AHEAD.fullmatch(words):
+                self._hushed = False
+            self.talk.answered() if self.talk else None
         elif HUSH.fullmatch(words):
+            # Softer "stop/never mind": drop what he's doing, but he's not muted for good.
+            self.mouth.hush()
             self.talk.answered() if self.talk else None
         elif BYE.fullmatch(words):
             self.say(random.choice(("Talk soon.", "See you.", "Bye for now.")))
@@ -231,20 +260,25 @@ class Desktop:
             self.gate.owner_said(text, "voice")
 
     def _can_answer(self) -> bool:
-        why = ""
         if self.gate.paused:
-            why = "I'm stopped. Type your PIN in my window to start me again."
-        elif self.model and not self.model.ready.is_set():
+            # Say it once, not every time he hears you while stopped — you know you stopped him.
+            first, self._told_paused = not self._told_paused, True
+            self.talk.answered() if self.talk else None
+            if first:
+                self.say("I'm stopped. Type your PIN in my window to start me again.")
+            return False
+        self._told_paused = False
+        if self.model and not self.model.ready.is_set():
             step = self.steps[-1]
             far = f" It's at {100 * step.done // step.total} percent." if step.total else ""
-            why = f"I can hear you, but my brain is still downloading.{far} I'll speak up when it's done."
-        if why:
             self.talk.answered() if self.talk else None
-            self.say(why)
-        return not why
+            self.say(f"I can hear you, but my brain is still downloading.{far} I'll speak up when it's done.")
+            return False
+        return True
 
     def _typed(self) -> None:
         self._interrupt()
+        self._hushed = False  # typing to him is reaching out; he can answer again
         self._you = ("", self._you[1] + 1)
         self._waiting = True
         self._last_talk = time.monotonic()
@@ -332,6 +366,18 @@ class Desktop:
             self.store.set("greeted", "1")
             self.say("Hi, I'm Jarvis. This is my voice. The rest of me is still downloading, and that can take a while. I'll speak up as soon as I'm ready.")
 
+    def _maybe_nudge(self) -> None:
+        """When you're clearly around and it's been quiet a while, let him decide whether to speak up.
+        He only actually says something if he has a thought worth sharing; the brain decides that."""
+        if not (self.initiative and self.speaks and self.listens) or self.gate.paused or self._hushed:
+            return
+        here = self.window and self.window.visible and self.talk and self.talk.awake
+        now = time.monotonic()
+        quiet = not self.mouth.speaking and not self._waiting and not self.gate.pending()
+        if here and quiet and now - self._last_talk > 90 and now - self._last_nudge > 1200:
+            self._last_nudge = now
+            self.gate.tell_brain("nudge")
+
     def _notice_silence(self) -> None:
         """The brain is a separate program. If it is gone, say so instead of thinking forever."""
         seen = self.gate.brain_seen
@@ -351,6 +397,7 @@ class Desktop:
                 win.stay_awake(self.cfg.voice_keep_awake and self.cfg.voice_enabled and self.listens)
                 self._first_words()
                 self._notice_silence()
+                self._maybe_nudge()
                 self._mute_if_wanted()
                 if self.mouth.speaking or self._waiting or self.talk and self.talk.awake:
                     quiet_since = time.monotonic()

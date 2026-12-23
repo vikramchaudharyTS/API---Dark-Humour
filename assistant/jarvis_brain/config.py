@@ -33,8 +33,8 @@ class Config:
     mode: str = "hybrid"  # hybrid | cloud | local
     cloud_model: str = "claude-opus-5-6"
     cloud_effort: str = "medium"
-    local_model: str = "qwen3.5:27b"
-    local_url: str = "http://127.0.0.1:11434"
+    local_model: str = "qwen3.5-9b"  # one of jarvis_windows.model.MODELS
+    local_url: str = "http://127.0.0.1:8779"
     local_context: int = 32768
     local_thinking: bool = False  # slower, sometimes smarter
     gate: str = ""

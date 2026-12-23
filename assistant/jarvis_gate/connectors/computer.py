@@ -92,29 +92,131 @@ def pick_app(name: str, apps: list[dict]) -> dict:
     raise ValueError(f"no installed app is called {name!r}")
 
 
+def running_image(app: dict) -> str | None:
+    """The program name to look for when deciding if an app is already running — but only when the
+    Start entry actually points at a real .exe. Store apps and shortcuts tell us nothing dependable,
+    so we return None and never pretend to know something is "already open" when we can't truly tell."""
+    tail = str(app.get("AppID", "")).replace("/", "\\").rsplit("\\", 1)[-1]
+    return tail[:-4].casefold() if tail.casefold().endswith(".exe") else None
+
+
+WINDOW_WORDS = ("next", "left", "right", "primary", "secondary")
+
+
+def pick_monitor(where: str, monitors: list[dict], current: int) -> int:
+    """Which screen to move the active window to. `monitors` is ordered left-to-right and each one
+    carries a "primary" flag; `current` is the index of the screen the window sits on right now.
+    Kept pure so the choosing can be tested without any real Win32 underneath it."""
+    where = where.casefold().strip()
+    if where == "primary":  # the main screen, wherever Windows decided to put it
+        return next((i for i, m in enumerate(monitors) if m.get("primary")), 0)
+    if where == "secondary":  # the first screen that isn't the main one — the "other" monitor
+        return next((i for i, m in enumerate(monitors) if not m.get("primary")), current)
+    if where == "next":  # step round the ring; on a two-screen desk this is simply "the other one"
+        return (current + 1) % len(monitors)
+    if where == "left":  # the neighbour to the left, staying put if we're already at the edge
+        return max(0, current - 1)
+    if where == "right":
+        return min(len(monitors) - 1, current + 1)
+    raise ValueError("where must be one of " + ", ".join(WINDOW_WORDS))
+
+
 class Computer:
     def __init__(self, config):
         self._cfg = config
 
     def open_app(self, name: str) -> str:
+        """Start an app by name and say truthfully what happened. It never claims success when the app
+        can't be found, and never says it was "already open" unless a running program really matches —
+        the old bug was a cheerful "already open" for an app that was in fact closed."""
         if name.startswith("-"):
             raise ValueError("not an app name")
-        if WINDOWS:  # Get-StartApps also knows Store apps, which have no program file to start
-            apps = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
-            app = pick_app(name, apps)
-            subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app["AppID"]])
-            return f"opened {app['Name']}"
-        _capture(["open", "-a", name])
-        return f"opened {name}"
+        if not WINDOWS:  # macOS: "open -a" starts it or brings it forward, and errors on an unknown name
+            _capture(["open", "-a", name])
+            return f"Opened {name}."
+        # Get-StartApps also knows Store apps, which have no program file to launch on their own.
+        apps = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
+        app = pick_app(name, apps)  # raises a clear ValueError if nothing (or too much) matches
+        image = running_image(app)  # the .exe we could look for, or None when the Start entry won't say
+        already = bool(image) and image in self._running()  # only check processes when we have a name to match
+        # shell:AppsFolder starts a desktop or Store app, and focuses one that is already up.
+        subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app["AppID"]])
+        return f"{app['Name']} is already open, so I brought it to the front." if already else f"Opened {app['Name']}."
 
     def open_url(self, url: str) -> str:
+        """Open a web address in whichever browser is the owner's default."""
         if not url.startswith(("https://", "http://")):
             raise ValueError("only http(s) addresses")
         if WINDOWS:
             os.startfile(url)
         else:
             _capture(["open", url] if sys.platform == "darwin" else ["xdg-open", url])
-        return "opened"
+        return f"Opened {url}."
+
+    def open_url_in(self, url: str, app: str) -> str:
+        """Open a web address in a browser the owner names, even when it isn't the default one — so
+        "continue my episode in Chrome" works. The browser is matched the same forgiving way as open_app."""
+        if not url.startswith(("https://", "http://")):
+            raise ValueError("only http(s) addresses")
+        if not WINDOWS:  # macOS: hand the page straight to that app
+            _capture(["open", "-a", app, url])
+            return f"Opened {url} in {app}."
+        apps = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
+        chosen = pick_app(app, apps)  # a clear ValueError if that browser isn't installed
+        # Launch the chosen browser's Start entry with the address as an argument, so the page opens in it.
+        subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + chosen["AppID"], url])
+        return f"Opened {url} in {chosen['Name']}."
+
+    def _running(self) -> set[str]:
+        """Lowercased names of the programs running right now, so "already open" is a fact, not a guess."""
+        found = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique)")) or "[]")
+        return {str(name).casefold() for name in (found if isinstance(found, list) else [found])}
+
+    def _monitors(self) -> list[dict]:
+        """Every screen, left-to-right: its full rectangle, and its work area (the part not under the taskbar)."""
+        user = ctypes.windll.user32
+        user.SetProcessDPIAware()  # so the pixels we read and set are the real ones, not scaled guesses
+
+        class Info(ctypes.Structure):  # MONITORINFO: size, full rect, work rect, flags
+            _fields_ = [("size", ctypes.c_uint32), ("monitor", ctypes.c_long * 4), ("work", ctypes.c_long * 4), ("flags", ctypes.c_uint32)]
+
+        screens: list[dict] = []
+
+        def each(handle, _hdc, _rect, _data):
+            info = Info()
+            info.size = ctypes.sizeof(Info)
+            user.GetMonitorInfoW(ctypes.c_void_p(handle), ctypes.byref(info))
+            screens.append({"rect": tuple(info.monitor), "work": tuple(info.work), "primary": bool(info.flags & 1)})
+            return True
+
+        proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(each)
+        user.EnumDisplayMonitors(None, None, proc, 0)
+        screens.sort(key=lambda s: s["rect"][0])  # order them the way they really sit on the desk
+        return screens
+
+    def move_window(self, where: str = "next") -> str:
+        """Move the active (foreground) window onto another monitor and size it to that screen's work area.
+        `where` is one of next / left / right / primary / secondary. This is a Windows-only trick."""
+        if where.casefold().strip() not in WINDOW_WORDS:  # fail the same way on every platform
+            raise ValueError("where must be one of " + ", ".join(WINDOW_WORDS))
+        if not WINDOWS:
+            return "Moving a window between monitors only works on Windows."
+        screens = self._monitors()
+        if len(screens) < 2:
+            return "There's only one monitor, so there's nowhere else to put the window."
+        user = ctypes.windll.user32
+        user.GetForegroundWindow.restype = ctypes.c_void_p  # an HWND is pointer-wide, don't let it truncate
+        window = user.GetForegroundWindow()
+        if not window:
+            raise RuntimeError("there's no active window to move")
+        box = (ctypes.c_long * 4)()  # the window's rectangle, to tell which screen it's on now
+        user.GetWindowRect(ctypes.c_void_p(window), box)
+        middle = ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
+        here = next((i for i, s in enumerate(screens) if s["rect"][0] <= middle[0] < s["rect"][2] and s["rect"][1] <= middle[1] < s["rect"][3]), 0)
+        left, top, right, bottom = screens[pick_monitor(where, screens, here)]["work"]
+        user.ShowWindow(ctypes.c_void_p(window), 9)  # SW_RESTORE first, or a maximised window won't budge
+        user.MoveWindow(ctypes.c_void_p(window), left, top, right - left, bottom - top, True)
+        return f"Moved the active window to the {where} monitor."
 
     def shell(self, command: str, timeout: int = 60) -> str:
         args = powershell(command) if WINDOWS else ["/bin/sh", "-c", command]

@@ -1,4 +1,4 @@
-"""Stand-ins for the Claude API and Ollama that check what we send and replay scripted answers."""
+"""Stand-ins for the Claude API and the local model that check what we send and replay scripted answers."""
 
 import http.server
 import json
@@ -56,10 +56,22 @@ def check_history(messages):
     assert not waiting
 
 
-def ollama(script):
+def local(script):
+    """A local "chat completions" server that streams. script: list of messages, or a function of the request body.
+    Each message is {"content": "..."} and/or {"tool_calls": [{"function": {"name": ..., "arguments": {...} or "..."}}]}."""
     def reply(index, body):
         message = script(body) if callable(script) else script[index]
-        return "application/json", json.dumps({"message": {"role": "assistant", "content": "", **message}, "done": True}).encode()
+        deltas = []
+        if message.get("content"):
+            deltas.append({"content": message["content"]})
+        for i, call in enumerate(message.get("tool_calls") or []):
+            fn = call["function"]
+            args = fn["arguments"]
+            deltas.append({"tool_calls": [{"index": i, "id": call.get("id", f"call_{i}"), "type": "function",
+                                           "function": {"name": fn["name"], "arguments": args if isinstance(args, str) else json.dumps(args)}}]})
+        chunks = [{"choices": [{"index": 0, "delta": d}]} for d in deltas] + [{"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}]
+        data = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks).encode() + b"data: [DONE]\n\n"
+        return "text/event-stream", data
     return FakeServer(reply)
 
 

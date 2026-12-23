@@ -46,6 +46,7 @@ class Rpc:
             "say": lambda text, spoken=False, turn=None: gate.say(str(text)[:50_000], "reply", spoken is True, turn),
             "part": lambda text, turn: gate.part(str(text)[:5_000], turn),
             "activity": lambda text: gate.say(str(text)[:300], "activity"),
+            "announce": lambda text: gate.say(str(text)[:5_000], "notification"),  # Jarvis speaking up on his own
         }
 
     def trusted(self, handler) -> bool:

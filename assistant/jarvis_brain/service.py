@@ -1,4 +1,4 @@
-"""The brain's main loop: owner messages, approved requests, Telegram arrivals, schedules."""
+"""The brain's main loop: owner messages, approved requests, Telegram arrivals, schedules, and his own thinking."""
 
 from __future__ import annotations
 
@@ -17,8 +17,10 @@ from .memory import Memory
 from .tools import Toolbox, describe_outcome, quote_untrusted
 
 QUIET_SECONDS = 15  # let someone finish a burst of messages before reacting
+REFLECT_EVERY = 180  # at most this often, he thinks over what was said
+BUSY = 45  # don't think to himself while a conversation is this fresh
 WAIT_WORDS = ("Let me check.", "One moment.", "Let me look that up.", "Give me a second.")
-SLOW = ("web_", "video_", "telegram_", "youtube_", "shell_")  # tools worth saying "one moment" for
+SLOW = ("web_", "video_", "telegram_", "youtube_", "shell_", "screen_", "computer_")  # tools worth saying "one moment" for
 
 
 class Service:
@@ -29,14 +31,31 @@ class Service:
         self._claude_client = claude_client
         self._arrived: dict[int, dict] = {}
         self._actions = {item["action"]: item for item in self.gate.call("manifest")}
+        self._reflected, self._owner_near = 0.0, 0.0
         private_here = config.mode != "hybrid"
         system = lambda extra="": prompts.SYSTEM.format(name=config.name, personality=config.personality, extra=extra)
-        self.local = LocalBrain(config, Toolbox(self.gate, self.memory, True), system(), self._activity) if config.mode != "cloud" else None
+        if config.mode != "cloud":
+            box = Toolbox(self.gate, self.memory, True, include_screen=True)
+            self.local = LocalBrain(config, box, system(), self._activity, where=self._where, about=lambda: self._about(True))
+        else:
+            self.local = None
         if config.mode == "local":
             self.main = self.local
         else:
+            extra = "" if private_here else prompts.CLOUD_PRIVATE
+            known = self._about(False)  # a snapshot; the cloud brain's system can't change mid-conversation
             box = Toolbox(self.gate, self.memory, private_here, delegate=None if private_here else self._delegate)
-            self.main = ClaudeBrain(config, box, system("" if private_here else prompts.CLOUD_PRIVATE), self._activity, claude_client)
+            self.main = ClaudeBrain(config, box, system(extra) + (f"\n\n{known}" if known else ""), self._activity, claude_client)
+
+    def _where(self) -> dict:
+        return {"url": self.cfg.local_url}
+
+    def _about(self, private: bool) -> str:
+        facts = [f["fact"] for f in self.memory.search("", private, limit=18)]
+        views = [v["text"] for v in self.memory.thoughts("view", 5)]
+        now = time.time()
+        plans = [p["text"] for p in self.memory.thoughts("plan", 12, open_only=True) if p["due"] <= now]
+        return prompts.about(facts, views, plans)
 
     def _activity(self, text: str) -> None:
         self.gate.call("activity", text=text)
@@ -45,10 +64,12 @@ class Service:
         if text:
             self.gate.call("say", text=text, spoken=spoken)
 
-    def _answer(self, brain, text: str, turn: int | None) -> None:
-        """Think, and pass the answer on sentence by sentence so it can be spoken right away."""
+    def _answer(self, brain, text: str, turn: int | None) -> str:
+        """Think, and pass the answer on sentence by sentence so it can be spoken right away. Returns the final text."""
         if turn is None:
-            return self._say(brain.run(self._stamp(text)))
+            answer = brain.run(self._stamp(text))
+            self._say(answer)
+            return answer
         said, wanted = [], True
 
         def tell(sentence: str) -> bool:
@@ -63,8 +84,9 @@ class Service:
         answer = brain.run(self._stamp(text), tell, on_tool)
         if answer:
             self.gate.call("say", text=answer, spoken=True, turn=turn)
-        elif wanted:  # small models sometimes finish without a word
+        elif wanted and not said:  # small models sometimes finish without a word
             self._say("Sorry, I lost my thread. Could you say that again?")
+        return answer or " ".join(said)
 
     @staticmethod
     def _stamp(text: str) -> str:
@@ -84,16 +106,22 @@ class Service:
         kind = event["kind"]
         try:
             if kind == "owner_message":
+                self._owner_near = time.monotonic()
                 if event["text"].strip() == "/new":
                     for brain in {id(b): b for b in (self.main, self.local) if b}.values():
                         brain.reset()
                     return self._say("Fresh start. I still have my saved memories.")
                 spoken = prompts.SPOKEN if event.get("via") == "voice" else ""
-                self._answer(self.main, spoken + event["text"], event.get("turn"))
+                reply = self._answer(self.main, spoken + event["text"], event.get("turn"))
+                if reply.strip():
+                    self.memory.talked(event["text"], reply)
             elif kind == "hello":  # first start after installing
+                self._owner_near = time.monotonic()
                 self._answer(self.main, prompts.HELLO, event.get("turn"))
             elif kind == "warm_up":
                 self.main.warm_up()
+            elif kind == "nudge":  # the owner is around and it's quiet; say something if it's worth it
+                self._maybe_speak_first()
             elif kind == "request_result":
                 self._outcome(event)
             elif kind == "telegram_message":
@@ -104,6 +132,21 @@ class Service:
         except BrainError as err:
             print(f"{kind}: {err}")
             self._say(str(err))
+
+    def _maybe_speak_first(self) -> None:
+        if self.local is None:
+            return
+        now = time.time()
+        due = [p for p in self.memory.thoughts("plan", 1, open_only=True) if p["due"] <= now]
+        item = self.memory.thoughts("thought", 1, open_only=True) or due
+        if not item:
+            return
+        note = item[0]
+        text, added = self.local.speak_first(prompts.SPEAK_FIRST.format(note=note["text"]))
+        self.memory.done(note["id"])  # raised or thought better of it; either way, don't keep bringing it up
+        if text.strip():
+            self.local.said(added)
+            self.gate.call("announce", text=text)
 
     def _outcome(self, event: dict) -> None:
         brain = next((b for b in (self.main, self.local) if b and event["id"] in b.toolbox.asked), None)
@@ -124,7 +167,7 @@ class Service:
             box = Toolbox(self.gate, self.memory, True, only=only)
             system = prompts.SYSTEM.format(name=self.cfg.name, personality=self.cfg.personality, extra="")
             # A fresh, boxed-in brain: a stranger's message can only ever lead to a reply in that same chat.
-            brain = LocalBrain(self.cfg, box, system) if self.local else ClaudeBrain(self.cfg, box, system, client=self._claude_client)
+            brain = LocalBrain(self.cfg, box, system, where=self._where) if self.local else ClaudeBrain(self.cfg, box, system, client=self._claude_client)
             text = "\n".join(f"{m['time']} {m['from']}: {m['text']}" for m in chat["messages"][-30:])
             try:
                 answer = brain.run(self._stamp(prompts.TELEGRAM_EVENT.format(
@@ -148,12 +191,40 @@ class Service:
                 except BrainError as err:
                     self._say(f"Your {schedule.at} task failed: {err}")
 
+    def reflect(self) -> None:
+        """Between conversations, think over what was said: keep facts, form a view, note what to follow up."""
+        if self.local is None or time.monotonic() - self._owner_near < BUSY or time.monotonic() - self._reflected < REFLECT_EVERY:
+            return
+        talks = self.memory.talks()
+        if not talks:
+            return
+        self._reflected = time.monotonic()
+        recent = "\n\n".join(f"Owner: {owner}\n{self.cfg.name}: {jarvis}" for _, _, owner, jarvis in talks[-12:])
+        when = datetime.now().astimezone().strftime("%A %Y-%m-%d %H:%M")
+        thought = self.local.think(prompts.REFLECT_SYSTEM.format(name=self.cfg.name, now=when), recent, prompts.REFLECT_SHAPE)
+        if thought is None:
+            return
+        for fact in thought.get("learned") or []:
+            if isinstance(fact, str) and fact.strip():
+                self.memory.save(fact.strip()[:400], private=True)
+        if isinstance(thought.get("view"), str) and thought["view"].strip():
+            self.memory.think("view", thought["view"].strip()[:300])
+        for item in (thought.get("follow_ups") or [])[:5]:
+            if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
+                hours = item.get("in_hours")
+                hours = hours if isinstance(hours, (int, float)) and hours >= 0 else 24
+                self.memory.think("plan", item["text"].strip()[:300], due=time.time() + min(hours, 24 * 30) * 3600)
+        if isinstance(thought.get("mention"), str) and thought["mention"].strip():
+            self.memory.think("thought", thought["mention"].strip()[:300])
+        self.memory.thought_about(talks[-1][0])
+
     def step(self, wait: float = 20) -> None:
         event = self.gate.call("next_event", wait=min(wait, 5) if self._arrived else wait)
         if event:
             self.handle(event)
         self.telegram_ready()
         self.schedules_due()
+        self.reflect()
 
     def forever(self, changed=lambda: False) -> None:
         """Until the settings change (returns) or the gate goes away (raises GateDown)."""

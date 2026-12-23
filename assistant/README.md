@@ -30,7 +30,7 @@ The complete rule list is `jarvis_gate/policy.py`. Anything not on it is refused
 
 1. [Download JarvisSetup.exe](https://github.com/vikramchaudharyTS/API---Dark-Humour/raw/claude/focused-allen-7lr3gv/download/JarvisSetup.exe) and run it. Windows warns about an unknown publisher, because the file isn't signed. Choose *More info*, then *Run anyway*. Installing over an older version keeps your PIN and settings.
 2. Choose a PIN in the window that opens.
-3. Wait for the downloads. The window shows how far they are: the voice (0.2 GB), the hearing (0.7 GB), Ollama (2.1 GB) and a language model that fits your graphics card (3 to 17 GB). Jarvis says hello when it is ready.
+3. Wait for the downloads. The window shows how far they are: the voice (0.2 GB), the hearing (0.7 GB) and his brain — a language model that fits your graphics card (3 to 17 GB). The engine that runs it comes with the installer, so there's nothing else to set up. Jarvis says hello when it is ready.
 4. Talk.
 
 You say **"Hey Jarvis"** only to start. After that you just talk, like on the phone. It waits when you pause to think, and stops when you talk over it. After 30 quiet seconds (two minutes with the window open) it goes back to waiting for its name. Tapping the microphone in the window also starts a conversation.
@@ -38,11 +38,14 @@ You say **"Hey Jarvis"** only to start. After that you just talk, like on the ph
 | Say | What happens |
 |---|---|
 | anything | It answers or does it, and asks for your PIN on screen if it's important |
-| "Stop", "never mind" | It stops talking |
+| "Stop", "never mind" | It stops what it's saying |
+| "Shut up", "be quiet" | It goes silent and stays silent until you say "go ahead" |
 | "That's all", "goodbye" | It goes back to sleep |
 | "Stop everything" | Everything is refused until you type your PIN |
 
-The cross only hides the window. The icon near the clock (maybe behind the ^ arrow) opens it again; right-click it to quit. Under the two lines at the top right you find the conversation, everything Jarvis did, and the settings: eleven voices to try, "Hey Jarvis" on or off, speaking on or off.
+The cross only hides the window. The icon near the clock (maybe behind the ^ arrow) opens it again; right-click it to quit. Under the two lines at the top right you find the conversation, everything Jarvis did, and the settings: eleven voices to try, "Hey Jarvis" on or off, speaking on or off, and whether he may speak up on his own when you're nearby and it's quiet.
+
+He can also see your screen and use the mouse and keyboard when you ask (settings `[screen]`), look through the webcam a picture at a time (`[camera]`, he asks each time), and read image files like screenshots in your Downloads. Turn any of these off in `gate.toml`.
 
 Good to know:
 - **A sleeping laptop can't hear you.** While plugged in, Jarvis stops it from falling asleep by itself, but closing the lid still does. Change that under *Control Panel > Power Options > Choose what closing the lid does*.
@@ -58,7 +61,7 @@ Good to know:
 | Accounts, folders, voice, screen control | `%LOCALAPPDATA%\JarvisGate\gate.toml` (quit and reopen Jarvis afterwards) |
 | Model, personality, daily tasks, Claude or local | `C:\ProgramData\Jarvis\brain\brain.toml` (picked up by itself) |
 
-Too slow? Set `local_model = "qwen3.5:4b"`. To use Claude for the hard thinking, set `mode = "hybrid"` and put `ANTHROPIC_API_KEY=...` in `brain.env` next to `brain.toml`.
+Too slow? Set `local_model = "qwen3.5-4b"`. To use Claude for the hard thinking, set `mode = "hybrid"` and put `ANTHROPIC_API_KEY=...` in `brain.env` next to `brain.toml`.
 Where this page says `python -m ...`, use `& "C:\Program Files\Jarvis\python\python.exe" -I -X utf8 -m ...` in PowerShell. The lock is on from the start, so you can skip "Switch on the real lock".
 
 **Is it safe because it's local?** Local means *private*: what you say and your files don't leave the PC. It doesn't by itself mean *safe*, because a local model can also misunderstand you or be tricked by a text it reads. That's what the lock is for.
@@ -85,8 +88,7 @@ python -m jarvis_brain
 
 Open http://127.0.0.1:8765 and ask: "What's new on Telegram? Tell Ali I'll be there in 5 minutes."
 
-For the default `hybrid` mode, install [Ollama](https://ollama.com) and `ollama pull qwen3.5:27b`, or a smaller
-[model with tool support](https://ollama.com/search?c=tools) if you have less than about 32 GB. Without a local model, set `mode = "cloud"` in `brain.toml`.
+For `hybrid` (the default) or `local` mode, get the engine once with `python -m jarvis_windows.model bin`; it downloads the model itself on first run (`local_model` picks the size: `qwen3.5-4b`, `qwen3.5-9b` or `qwen3.5-27b`). Without a local model, set `mode = "cloud"` in `brain.toml`.
 
 | Mode | Who thinks | Where Telegram and file contents go |
 |---|---|---|

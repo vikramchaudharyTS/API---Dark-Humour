@@ -44,6 +44,7 @@ grep -oE "^[A-Za-z0-9._-]+==[^ ]+" bundled.lock > "$WORK/files/bundled.txt"
 mkdir "$WORK/files/app"
 (cd ../.. && cp -r jarvis_common jarvis_gate jarvis_brain jarvis_voice jarvis_windows config licences README.md "$WORK/files/app/")
 (cd ../.. && python3 -m jarvis_voice.pocket "$WORK/files/app/bin")  # Jarvis's voice
+(cd ../.. && python3 -m jarvis_windows.model "$WORK/files/app/bin")  # the engine that runs Jarvis's brain
 find "$WORK/files" -name __pycache__ -prune -exec rm -rf {} +
 # -I keeps Python from looking anywhere but its own folder, so tell it here where the app is
 echo '..\..\..\app' > "$WORK/files/python/Lib/site-packages/jarvis.pth"

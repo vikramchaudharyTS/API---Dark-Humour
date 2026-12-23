@@ -10,3 +10,4 @@ onnxruntime>=1.20
 pystray>=0.19
 comtypes>=1.4
 msvc-runtime
+opencv-python-headless>=4.11,<5   # the webcam (cv2); headless = no GUI libs, right for a service

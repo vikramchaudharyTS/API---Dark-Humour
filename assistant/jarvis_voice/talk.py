@@ -23,8 +23,48 @@ WAKE = re.compile(r"\W*(?:(?:hey|hi|hello|ok|okay|yo|a|hej|hé)\W+)?(?:jarvis|ja
 NODS = {"mm", "mhm", "mmhmm", "mm hmm", "hmm", "uh huh", "uhhuh", "wow", "ha", "haha", "um", "uh", "oh", "ah"}  # you listening, not interrupting
 
 
-# With one of these at the end, and no full stop heard, you are looking for the next word.
-UNFINISHED = re.compile(r".*(?:,|…|\.\.\.|\b(?:an?|the|to|of|for|with|and|or|but|so|because|if|when|than|as|at|by|from|into|about|my|your|his|her|our|their|um|uh|like))", re.IGNORECASE | re.DOTALL)
+# How long to wait in quiet before deciding you've finished. Silence on its own is a poor judge,
+# so these work together with what the words say (below) and the Smart Turn model's score.
+QUIET_END = 1.6        # seconds of quiet that normally mean "I'm done", when the turn model is helping
+QUIET_END_PLAIN = 0.7  # the same, but shorter, for when there is no turn model to lean on
+DONE_SCORE = 0.5       # the turn model's line between "still going" (0) and "finished" (1)
+PATIENT = 2.3          # when the words trail off mid-thought, wait up to this long for the rest
+PATIENT_REAL = 3.0     # a hard real-time cap on that wait, so it can never hang
+
+# Words that open a question. Start a sentence with one and it almost always is a question,
+# so once a short pause confirms it we answer straight away instead of sitting there.
+QUESTIONERS = frozenset((
+    "what whats which who whos whom whose where wheres when whens why how hows "
+    "can could will would shall should may might do does did is are am was were have has"
+).split())
+
+# A last word that means you're still mid-thought: a joining word, a preposition, an article,
+# a pointer like "my", or a filler like "um". End on one of these and we hold on a little longer.
+TRAILING = frozenset((
+    "a an the to of for with and or but so because if when then than as at by from into about "
+    "my your his her our their this that these those is am are was were "
+    "um umm uh uhh er erm hmm like"
+).split())
+
+
+def looks_finished(text: str):
+    """Reads the words to guess whether a sentence is complete, so we don't go only by silence.
+
+    True  - it comes to a stop or is a clear question: answer it now.
+    False - it trails off mid-thought ("...and", "...my", "um"): wait for the rest.
+    None  - can't tell from the words alone; let the pause and the turn model decide.
+    """
+    stripped = text.strip()
+    words = _words(stripped)
+    if not words:
+        return True  # nothing there to wait for
+    if stripped[-1] in ",…" or stripped.endswith("...") or words[-1] in TRAILING:
+        return False  # a joining word, a comma or a filler: there's more coming
+    if stripped[-1] in ".!?":
+        return True  # a full stop, question mark or "!": a finished thought
+    if words[0] in QUESTIONERS:
+        return True  # "what's the time", "can you open chrome": a question, answer it
+    return None  # a plain half-sentence with no clear ending
 
 
 def without_wake_word(text: str) -> str:
@@ -154,9 +194,9 @@ class Talk:
                     self._speech.reset()
                     self._on_called()
             return
-        done = self._quiet >= (1.6 if self._turn else 0.7) * SECOND or len(self._recording) > 60 * SECOND
-        if not done and self._turn and self._quiet in (3, 8, 14):
-            done = self._turn(np.concatenate(self._recording)) > 0.5
+        done = self._quiet >= (QUIET_END if self._turn else QUIET_END_PLAIN) * SECOND or len(self._recording) > 60 * SECOND
+        if not done and self._turn and self._quiet in (3, 8, 14):  # a quick peek at how the sentence sounds
+            done = self._turn(np.concatenate(self._recording)) > DONE_SCORE
         if done:
             self._pass_on()
 
@@ -178,7 +218,7 @@ class Talk:
     def _goes_on(self, number: int) -> bool:
         """You seem to be looking for a word: a little more patience than usual."""
         began = time.monotonic()
-        while self._recording is None and number == self._number and self._time - self._ended < 2 and time.monotonic() - began < 3:
+        while self._recording is None and number == self._number and self._time - self._ended < PATIENT and time.monotonic() - began < PATIENT_REAL:
             time.sleep(0.02)
         return self._superseded(number)
 
@@ -190,7 +230,12 @@ class Talk:
                 text = without_wake_word(self._transcribe(sound))
                 if self._superseded(number):
                     continue
-                if UNFINISHED.fullmatch(text) and self._goes_on(number):
+                # have you finished, or are you still thinking? read the words first; when they
+                # can't say on their own, let the turn model break the tie before we jump in.
+                finished = looks_finished(text)
+                if finished is None and self._turn is not None:
+                    finished = self._turn(sound) >= DONE_SCORE
+                if finished is False and self._goes_on(number):
                     continue
                 words = _words(text)
                 if not words or over and (" ".join(words) in NODS or is_echo(text, self.mouth.saying())):

@@ -45,6 +45,7 @@ class Config:
     youtube_audited: bool = False
     screen_enabled: bool = False
     phone_enabled: bool = False
+    camera_enabled: bool = False
     phone_serial: str = ""
     whisper_model: str = "small"
     brave_api_key: str = ""
@@ -99,6 +100,7 @@ def load(data_dir: Path | None = None) -> Config:
         "youtube": {"enabled": "youtube_enabled", "audited": "youtube_audited"},
         "screen": {"enabled": "screen_enabled"},
         "phone": {"enabled": "phone_enabled", "serial": "phone_serial"},
+        "camera": {"enabled": "camera_enabled"},
         "video": {"whisper_model": "whisper_model"},
         "web": {"brave_api_key": "brave_api_key"},
         "voice": {"enabled": "voice_enabled", "voice": "voice_name", "hearing": "voice_hearing", "model": "voice_model", "language": "voice_language", "sensitivity": "voice_sensitivity",

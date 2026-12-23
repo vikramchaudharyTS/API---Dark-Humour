@@ -1,7 +1,7 @@
 """Speaks to Jarvis on a real Windows machine: wake word, speech recognition, local model, gate.
 
-Only the microphone and speakers are stand-ins; live.py tests those. Installs Ollama and
-downloads the models the same way the app does.
+Only the microphone and speakers are stand-ins; live.py tests those. The engine (bundled by the
+build, downloaded here by `python -m jarvis_windows.model bin`) runs the model the same way the app does.
 """
 
 import os
@@ -27,7 +27,7 @@ from jarvis_voice.wake import BLOCK, RATE  # noqa: E402
 from jarvis_windows import win  # noqa: E402
 from jarvis_windows.desktop import Desktop  # noqa: E402
 
-MODEL = sys.argv[1] if len(sys.argv) > 1 else "qwen3.5:4b"
+MODEL = sys.argv[1] if len(sys.argv) > 1 else "qwen3.5-4b"
 work = Path(tempfile.mkdtemp())
 failures = []
 
@@ -96,7 +96,7 @@ def everything():
     return all(step.ready for step in jarvis.steps)
 
 
-check("voice, hearing, Ollama and the model are ready", until(everything, 1200))
+check("voice, hearing, engine and the model are ready", until(everything, 1200))
 if failures:  # nothing to talk to
     os._exit(1)
 service = Service(brain)

@@ -170,6 +170,17 @@ def test_stop_words(desktop):
     assert soon(lambda: "I'm stopped." in desktop.said)
 
 
+def test_shut_up_means_silence_until_let_back_in(desktop):
+    desktop.talk.start()
+    desktop._heard("Shut the fuck up.", False)
+    quiet = list(desktop.said)
+    desktop._heard("What time is it?", False)  # still muted: he stays silent and doesn't even think
+    assert desktop.said == quiet and desktop.gate.next_event(0) is None
+    desktop._heard("Okay, go ahead.", False)  # let back in
+    desktop._heard("What time is it now?", False)
+    assert desktop.gate.next_event(0) is not None  # now he takes the question
+
+
 def test_first_words(desktop):
     desktop._first_words()
     assert not desktop.said  # no PIN yet
@@ -197,34 +208,27 @@ def test_it_says_so_while_the_brain_is_downloading(desktop):
     assert soon(lambda: "It's at 43 percent." in desktop.said) and desktop.gate.next_event(0) is None
 
 
-def test_model_is_downloaded_once():
-    asked, have = [], []
+def test_model_is_downloaded_once(tmp_path, monkeypatch):
+    from jarvis_windows import model as model_mod
+    pulled, up = [], {"running": False}
 
-    class Ollama(http.server.BaseHTTPRequestHandler):
-        def answer(self, *lines):
-            data = b"".join(json.dumps(line).encode() + b"\n" for line in lines)
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+    def fake_fetch(part, home, progress):  # stand in for the real downloader
+        progress(part.size)  # report it all arrived
+        (home / part.name).parent.mkdir(parents=True, exist_ok=True)
+        (home / part.name).write_bytes(b"x")
+        pulled.append(part.name)
+        return home / part.name
 
-        def do_GET(self):
-            self.answer({"version": "1"} if self.path == "/api/version" else {"models": [{"name": n} for n in have]})
-
-        def do_POST(self):
-            asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            have.append("tiny:1b")
-            self.answer({"status": "pulling"}, {"status": "pulling", "total": 2_000_000_000, "completed": 860_000_000}, {"status": "success"})
-        log_message = lambda *a: None
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ollama)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(model_mod, "fetch", fake_fetch)
+    monkeypatch.setattr(model_mod.shutil, "disk_usage", lambda path: SimpleNamespace(free=10**13))
+    monkeypatch.setattr(Model, "running", lambda self: up["running"])
+    monkeypatch.setattr(Model, "_start", lambda self, weights, vision: up.update(running=True))  # don't launch a real engine
     step = Step("Brain")
-    model = Model(SimpleNamespace(local_url=f"http://127.0.0.1:{server.server_address[1]}", local_model="tiny:1b"), step, None)
+    model = Model(SimpleNamespace(local_url="http://127.0.0.1:8779", local_model="qwen3.5-4b", local_context=16384), step, tmp_path)
     model.prepare()
-    model.prepare()
-    assert asked == [{"model": "tiny:1b"}] and model.ready.is_set() and step.ready
-    assert (step.done, step.total) == (860_000_000, 2_000_000_000)
+    model.prepare()  # already running, so nothing is fetched again
+    assert pulled == ["Qwen3.5-4B-UD-Q4_K_XL.gguf", "mmproj-F16.gguf"] and model.ready.is_set() and step.ready
+    assert (step.done, step.total) == (2912109728 + 672423616, 2912109728 + 672423616)
 
 
 def test_downloads_continue_and_are_checked(tmp_path):
@@ -260,7 +264,7 @@ def test_silence_around_a_sentence_is_cut():
 
 
 def test_model_choice_fits_the_graphics_card():
-    assert [setup.choose_model(mb)[0] for mb in (0, 6144, 8188, 12282, 16376, 24564)] == ["qwen3.5:4b", "qwen3.5:4b", "qwen3.5:9b", "qwen3.5:9b", "qwen3.5:9b", "qwen3.5:27b"]
+    assert [setup.choose_model(mb)[0] for mb in (0, 6144, 8188, 12282, 16376, 24564)] == ["qwen3.5-4b", "qwen3.5-4b", "qwen3.5-9b", "qwen3.5-9b", "qwen3.5-9b", "qwen3.5-27b"]
 
 
 def test_settings_the_installer_writes_can_be_read(tmp_path, monkeypatch):
