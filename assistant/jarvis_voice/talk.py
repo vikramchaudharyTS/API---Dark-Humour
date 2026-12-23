@@ -93,10 +93,21 @@ def _words(text: str) -> list[str]:
     return re.findall(r"\w+", text.casefold().replace("'", ""))
 
 
+# Words that speech recognition makes up from half a sound: the end of "...of France is Paris" came back as "It was France."
+FILLERS = {"it", "its", "was", "is", "the", "a", "an", "of", "and", "that", "this", "in", "on", "to", "for", "so", "at", "as"}
+ASKS = {"is", "was", "are", "do", "does", "did", "can", "could", "will", "would", "should", "has", "have"}
+
+
 def is_echo(heard: str, saying: str) -> bool:
     """Did it just hear itself?"""
     heard, saying = _words(heard), set(_words(saying))
-    return bool(heard) and sum(word in saying for word in heard) >= 0.7 * len(heard)
+    if not heard:
+        return False
+    same = sum(word in saying for word in heard)
+    if same >= 0.7 * len(heard):
+        return True
+    telling = [word for word in heard if word not in FILLERS]
+    return len(heard) <= 5 and heard[0] not in ASKS and bool(telling) and all(word in saying for word in telling)
 
 
 class Talk:

@@ -295,3 +295,9 @@ def test_symbols_become_words(written, spoken):
 
 def test_recognises_its_own_words():
     assert is_echo("I can send that", "Sure, I can send that for you.") and not is_echo("no wait stop", "Sure, I can send that for you.")
+
+
+def test_recognises_its_own_words_when_half_of_them_were_misheard():
+    saying = "The capital of France is Paris."
+    assert all(is_echo(heard, saying) for heard in ("It was France.", "The France.", "in Paris", "and this is Paris"))
+    assert not any(is_echo(heard, saying) for heard in ("Is it in France?", "Not France.", "It was Germany.", "Stop it.", "What was that?", "It was.", "Wait, France or Spain?", ""))
