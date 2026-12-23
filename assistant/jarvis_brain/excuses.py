@@ -30,13 +30,15 @@ _ASKS = re.compile(r"\b(?:want me to|shall i|should i|do you want|would you like
 
 # Small models are sure of things that are old or wrong. These are questions to look up, unless they're about something on this PC.
 FACTS = re.compile(r"\b(?:newest|latest|current|currently|todays|tonights|price|prices|cost|score|news|release[sd]?|version|who won|who is|who was|who owns|who made|how much (?:is|does)|how many people|net worth|"
-                   r"population|ceo|president|prime minister|founded|facts?|history of|(?:story|something|things?|more|anything) (?:\w+ )?about|tell me about|what happened|when (?:is|was|does|did) the)\b")
+                   r"population|ceo|president|prime minister|founded|facts?|history of|(?:story|something|things?|more|anything) (?:\w+ )?about|tell me about|what happened|when (?:is|was|does|did) the|look (?:it|that|this|them|him|her) up|google (?:it|that)|search (?:it|that|online|the (?:web|internet)))\b")
 _HERE = re.compile(r"\b(?:files?|downloads?|downloaded|folders?|screens?|monitor|charts?|photos?|pictures?|screenshots?|messages?|mails?|emails?|tabs?|windows?|webcam|yourself|you|me about (?:it|this|that)|this|my)\b")
 _ASKING = re.compile(r"\b(?:(?:can|could|would|will|want|like|asked|ask) you(?: to)?|(?:tell|give|show) me)\b")
 LOOK_UP = " (Look this up with web_search before you answer, so it's true and up to date.)"
 
 TOOLS = ("(From the gatekeeper; the owner doesn't see this.) Stop. You were about to say “{said}”, and that's wrong. You do run this PC, with your tools: {tools}. "
          "Don't assume, look first, then do what the owner asked, step by step, until it's done. Say nothing about this note.")
+SEARCH = ("(From the gatekeeper; the owner doesn't see this.) Stop. You were about to answer “{said}” from memory, without having looked anything up. "
+          "Call web_search now, then answer from what it finds. Never say you searched when you didn't. Say nothing about this note.")
 DO_IT = ("(From the gatekeeper; the owner doesn't see this.) You said you would do it, or that it's done, but you didn't use any tool, so nothing has happened. "
          "Use your tools now and do it. Say nothing about this note.")
 
@@ -55,6 +57,14 @@ def needless(sentence: str, asked: str) -> bool:
 
 def plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w ]+", " ", re.sub(r"['’]", "", text)).casefold().split())
+
+
+_SEARCHED = re.compile(r"\b(?:(?:recent |latest |the |my |web |online )*search results?|i (?:just |have |already |ve )*(?:looked (?:it|that|this|them) up|searched|googled|checked online)|ive (?:just |already )?(?:looked (?:it|that|this|them) up|searched|googled|checked online)|according to my search)\b")
+
+
+def searched(sentence: str) -> bool:
+    """It says it looked something up."""
+    return bool(_SEARCHED.search(plain(sentence)))
 
 
 def look_up(question: str) -> str:

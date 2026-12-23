@@ -198,6 +198,8 @@ class Hands:
             image = self._picture() if wants else {}
         except (OSError, RuntimeError):
             image = {}
+        if any(t.kind == "button" and _plain(t.words).startswith("pause") for t in self._things):
+            note += " Something is playing here now; its button says Pause."
         return {"note": note, "text": self._describe(find), **image}
 
     def _settle(self, longest: float = 2.5, still: float = 0.35) -> None:

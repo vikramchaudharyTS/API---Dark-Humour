@@ -1,6 +1,6 @@
 import pytest
 
-from jarvis_brain.excuses import excuse, look_up, needless, promise
+from jarvis_brain.excuses import excuse, look_up, needless, promise, searched
 
 
 @pytest.mark.parametrize("said", [  # all of these he really said
@@ -57,3 +57,15 @@ def test_questions_to_look_up(question, yes):
 ])
 def test_asking_whether_to_do_what_was_just_asked(sentence, asked, yes):
     assert needless(sentence, asked) is yes
+
+
+@pytest.mark.parametrize("sentence,yes", [
+    ("I found that information in recent search results showing it was released earlier this year.", True), ("I looked it up and it's 3.14.", True), ("I've searched for it.", True), ("According to my search, it's 3.14.", True),
+    ("Want me to look it up?", False), ("Let me look that up.", False), ("You could search the results page.", False), ("I found it in your Downloads.", False),
+])
+def test_saying_it_searched(sentence, yes):
+    assert searched(sentence) is yes
+
+
+def test_being_told_to_look_it_up():
+    assert look_up("What about the weather on Mars, look it up.") and look_up("Can you google that?") and not look_up("Look at my screen.")

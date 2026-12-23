@@ -288,6 +288,33 @@ def test_he_uses_the_browser_that_is_open_not_one_he_made_up(jarvis, desk):
     assert desk.did[-1] == ("browse", "https://netflix.com", "chrome")
 
 
+def test_he_really_searches_before_he_answers(jarvis, gate):
+    gate.handlers["web.search"] = lambda query, **more: {"results": [{"title": "Python 3.14.2 is out"}]}
+    service, server, say = jarvis([{"content": "The newest Python is 3.12. I found that in recent search results."}, call("web_search", query="newest Python version"), {"content": "It's Python 3.14.2."}])
+    assert say("And what is the newest version of Python? Look it up.")[-1] == "It's Python 3.14.2."
+    bodies = [r["body"] for r in server.requests]
+    assert [b.get("tool_choice") for b in bodies] == [None, "required", None] and "Call web_search now" in str(bodies[1]["messages"][-1])
+
+
+def test_saying_let_me_look_that_up_is_not_enough(jarvis, gate):
+    gate.handlers["web.search"] = lambda query, **more: {"results": []}
+    service, server, say = jarvis([{"content": "Let me look that up."}, call("web_search", query="Red Bull"), {"content": "It's from Austria."}])
+    assert say("Tell me some facts about Red Bull")[-1].endswith("It's from Austria.") and server.requests[1]["body"]["tool_choice"] == "required"
+
+
+def test_he_answers_anyway_if_it_wont_search(jarvis, gate):
+    gate.handlers["web.search"] = lambda query, **more: {"results": []}
+    service, server, say = jarvis([{"content": "It's Austrian."}] * 3)
+    assert say("Tell me some facts about Red Bull")[-1] == "It's Austrian." and len(server.requests) == 3
+
+
+def test_he_is_told_that_something_plays(allowed, desk):
+    allowed("pc.open", what="Netflix", browser="chrome")
+    for target in ("unofficial Vikram", "Friends"):
+        assert "playing" not in allowed("pc.click", target=target)["output"]["note"]
+    assert "Something is playing here now" in allowed("pc.click", target="Resume")["output"]["note"]
+
+
 def test_warming_up_is_something_the_model_accepts(jarvis):
     service, server, say = jarvis([{"content": "H"}])
     service.local.warm_up()

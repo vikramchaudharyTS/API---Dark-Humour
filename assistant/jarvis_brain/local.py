@@ -131,6 +131,8 @@ class LocalBrain:
         self._where = where or (lambda: {"url": config.local_url or "http://127.0.0.1:8080"})
         self._tools = [{"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}} for t in toolbox.tools.values()]
         self._longest = config.local_context * 3 // 6  # characters of one tool result, or a single web page fills the model's memory
+        self._look_first = 0  # 1: it hasn't searched yet, so it can't say it did. 2: and this is a question to look up before answering
+        self._must = False  # its next step has to be a tool
         self._asked = ""  # what the owner said last
         self.slot = 0  # which of the engine's two conversations this is; 1 is for his own thoughts
         self.reset()
@@ -168,11 +170,13 @@ class LocalBrain:
             for sentence in new:
                 if honest and not calls and excuses.excuse(sentence):
                     raise Excuse(sentence, excuses.TOOLS)
+                if self._look_first and not calls and (excuses.searched(sentence) or self._look_first > 1 and not excuses.promise(sentence)):
+                    raise Excuse(sentence, excuses.SEARCH)
                 if honest and not calls and excuses.needless(sentence, self._asked):
                     raise Excuse(sentence, excuses.JUST_DO_IT)
             return all([tell(s) for s in new]) if tell else True
         try:
-            for piece in _Stream(self._where(), self._with_tools(), stop=(lambda: not tell("")) if tell else None):
+            for piece in _Stream(self._where(), self._with_tools(**({"tool_choice": "required"} if self._must else {})), stop=(lambda: not tell("")) if tell else None):
                 words = piece.get("content") or ""
                 text += words
                 for part in piece.get("tool_calls") or []:
@@ -277,7 +281,8 @@ class LocalBrain:
         self._messages.append({"role": "user", "content": text} if view is None else {"role": "user", "view": True, "content": [
             {"type": "text", "text": view.text}, *map(_picture, view.pictures), {"type": "text", "text": text}]})
         able = [name for name in ("pc_look", "pc_open", "pc_click", "pc_type", "eyes_screen", "eyes_camera") if name in self.toolbox.tools]
-        corrected, promised, failed = 0, False, False
+        corrected, promised, failed, self._must = 0, False, False, False
+        self._look_first = 0 if "web_search" not in self.toolbox.tools else 2 if excuses.LOOK_UP in text else 0 if any(m["role"] == "tool" for m in self._messages) else 1
         for _ in range(MAX_STEPS):
             if tell and not tell(""):  # the owner said something else before anything was answered
                 if not acted:
@@ -290,6 +295,8 @@ class LocalBrain:
                 message, finished = self._ask(tell, honest=bool(able) and corrected < 2 and not failed)
             except Excuse as err:
                 corrected += 1
+                if err.note is excuses.SEARCH:
+                    self._look_first, self._must = (0, False) if self._must else (self._look_first, True)  # once; after that it may say what it knows
                 start -= before - len(self._messages)
                 self._nudge(err.note.format(said=str(err)[:200], tools=", ".join(able)))
                 continue
@@ -303,12 +310,13 @@ class LocalBrain:
                 return message["content"]
             calls = message.get("tool_calls") or []
             if not calls:
-                if able and not acted and not promised and excuses.promise(message["content"]):
+                if (able or self._look_first > 1) and not acted and not promised and excuses.promise(message["content"]):
+                    self._must = self._look_first > 1
                     promised = True
                     self._nudge(excuses.DO_IT)
                     continue
                 return message["content"].strip()
-            pictures = []
+            pictures, self._must, self._look_first = [], False, 0
             for call in calls:
                 name = call["function"]["name"]
                 self._activity(f"Using {name.replace('_', ' ')} (local)")
