@@ -177,13 +177,13 @@ def test_search_needs_no_account_and_reads_the_first_pages(gate, config, monkeyp
             if "google" in url:
                 raise OSError("down")
             link = "http://www.bing.com/news/apiclick.aspx?ref=x&amp;url=https%3a%2f%2fa.example" if "news" in url else "https://www.a.example"
-            return f"<rss><channel><item><title>Shop</title><link>https://odd.example/</link></item><item><title>Final &amp;amp; more</title><link>{link}</link></item></channel></rss>", "text/xml"
+            return f"<rss><channel><item><title>Shop</title><link>https://odd.example/</link></item><item><title>The final shop</title><link>https://final.example/</link></item><item><title>Final &amp;amp; more</title><link>{link}</link></item></channel></rss>", "text/xml"
         if "b.example" in url:
             raise OSError("down")
         return "<nav>Menu menu menu menu menu menu menu final menu</nav><p>The final was won by the home team, three goals to one.</p><p>Cookies are used on this page to improve your experience.</p>", "text/html"
     web._get = get
     found = web.search("who won the final")["results"]
-    assert [item["url"].split("//")[1].strip("w./") for item in found] == ["a.example", "b.example", "c.example", "d.example", "odd.example"]  # best first, no doubles
+    assert [item["url"].split("//")[1].strip("w./") for item in found] == ["a.example", "b.example", "c.example", "d.example", "final.example"]  # best first, no doubles
     assert found[0]["from_the_page"] == "The final was won by the home team, three goals to one." and "from_the_page" not in found[1]
     assert gate.store.query("SELECT url FROM urls WHERE url='https://d.example/'")  # may be opened without asking
     news = {item["url"]: item for item in web.search("final", news=True)["results"]}
@@ -193,7 +193,7 @@ def test_search_needs_no_account_and_reads_the_first_pages(gate, config, monkeyp
 def test_a_search_that_fails_everywhere_says_so(gate, config, monkeypatch):
     web = Web(config, gate.store)
     monkeypatch.setattr(web_module.time, "sleep", lambda seconds: None)
-    web._feed = web._engines = lambda *anything: 1 / 0
+    web._feed = web._engines = web._wikipedia = lambda *anything: 1 / 0
     with pytest.raises(RuntimeError, match="didn't answer"):
         web.search("x")
 

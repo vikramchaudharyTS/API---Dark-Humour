@@ -17,7 +17,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, quote_plus, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, quote_plus, urlencode, urljoin, urlsplit
 
 MAX_BYTES = 3_000_000
 MAX_CHARS = 60_000
@@ -137,13 +137,15 @@ class Web:
 
     def _everywhere(self, query: str, news: bool, problems: list[str]) -> list[dict]:
         """Ask all free sources at the same time. Two that answer are enough."""
-        q = quote_plus(query)
+        q, wanted = quote_plus(query), key_words(query)
+        fitting = lambda found: [item for item in found if 2 * sum(w in f"{item['title']} {item['summary']}".casefold() for w in wanted) >= len(wanted)]
+        google_news = lambda: self._feed(f"https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q={q}+when:30d")
         sources = {
             "Bing News": lambda: self._feed(f"https://www.bing.com/news/search?format=rss&q={q}"),
-            "Google News": lambda: self._feed(f"https://news.google.com/rss/search?hl=en-US&gl=US&ceid=US:en&q={q}+when:30d"),
+            "Google News": google_news,
             "others": lambda: self._engines(query, True),
         } if news else {
-            "Bing": lambda: self._feed(f"https://www.bing.com/search?format=rss&q={q}"),
+            "Bing": lambda: fitting(self._feed(f"https://www.bing.com/search?format=rss&q={q}")),  # it likes to pick one word and forget the rest
             "Yahoo": lambda: self._engines(query, False, "yahoo"),
             "others": lambda: self._engines(query, False, "brave,duckduckgo,startpage,mojeek"),
         }
@@ -160,7 +162,16 @@ class Web:
         except TimeoutError:
             problems.append("some took too long")
         pool.shutdown(wait=False, cancel_futures=True)
+        for name, ask in {} if news or answers else {"Wikipedia": lambda: self._wikipedia(query), "Google News": lambda: fitting(google_news())}.items():
+            try:
+                answers += [found] if (found := ask()) else []
+            except Exception as err:
+                problems.append(f"{name}: {type(err).__name__}: {err}"[:200])
         return combine(query, answers)
+
+    def _wikipedia(self, query: str) -> list[dict]:
+        address = "https://en.wikipedia.org/w/api.php?" + urlencode({"action": "query", "list": "search", "format": "json", "srlimit": 5, "srsearch": " ".join(key_words(query))})
+        return [_result(r["title"], "https://en.wikipedia.org/wiki/" + quote(r["title"].replace(" ", "_")), r["snippet"]) for r in json.loads(self._get(address, None, 3, 8)[0])["query"]["search"]]
 
     def _feed(self, address: str) -> list[dict]:
         text = self._get(address, None, 3, 8)[0]
@@ -222,12 +233,16 @@ def _result(title: str, url: str, summary: str, when: str = "") -> dict:
     return {"title": html_to_text(title), "url": url, "summary": html_to_text(summary)[:400], **({"when": when} if when else {})}
 
 
-SMALL_WORDS = set("the and for who what when where why how which was were are is did does has have with from that this about into can you your".split())
+SMALL_WORDS = set("the and for who what when where why how which was were are is did does has have with from that this about into can you your an of on in at to is it or my me do be".split())
+
+
+def key_words(query: str) -> list[str]:
+    return [w for w in dict.fromkeys(re.findall(r"\w{2,}", query.casefold())) if w not in SMALL_WORDS]
 
 
 def combine(query: str, answers: list[list[dict]], limit: int = 8) -> list[dict]:
     """One list, without doubles. What fits the question and what several sources name comes first."""
-    wanted = {w for w in re.findall(r"\w{2,}", query.casefold()) if w not in SMALL_WORDS}
+    wanted = set(key_words(query))
     words = [wanted & set(re.findall(r"\w{2,}", f"{item['title']} {item['summary']}".casefold())) for found in answers for item in found]
     weight = {w: sum(w in some for some in words) for w in wanted}  # a word that most results share is what it is about
     whole, scores, items, words = sum(weight.values()) or 1, {}, {}, iter(words)

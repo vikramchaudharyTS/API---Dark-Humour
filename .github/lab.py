@@ -8,7 +8,7 @@ Q = [("newest version of Python", False), ("who won the last Formula 1 race", Fa
      ("opening hours of the Louvre", False), ("technology", True), ("Formula 1", True), ("artificial intelligence", True), ("how to make YouTube Shorts from a long video", False), ("cricket score India", True), ("is it safe to eat raw salmon", False)]
 bad = 0
 for q, news in Q:
-    t, problems = time.time(), []
+    time.sleep(2); t, problems = time.time(), []
     try:
         found = web._everywhere(q, news, problems); a = time.time() - t
         web._read_along(q, [i for i in found[:5] if i["url"]][:3])
