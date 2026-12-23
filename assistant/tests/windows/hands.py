@@ -73,6 +73,20 @@ def step(what, action):
     return seen["note"] + "\n" + seen["text"]
 
 
+def welcome(desk):
+    """A brand-new Chrome sometimes asks to sign in first, whatever its flags say. The owner's did that long ago."""
+    end = time.time() + 14
+    while time.time() < end:
+        time.sleep(2)
+        for window in [w for w in desk.windows() if w.program == "chrome"]:
+            if button := next((t for t in desk.things(window) if t.words == "Stay signed out"), None):
+                print("  Chrome's welcome: clicked away")
+                desk.activate(window)
+                desk.click(*button.middle)
+            elif time.time() > end - 8:
+                return
+
+
 def do(action, **args):
     """The way the gate does it: first settle what is meant, then do it."""
     args, why = getattr(hands, f"prepare_{action}")(**args)
@@ -93,7 +107,7 @@ try:
     print("screens:", monitors())
     chrome = next(p for p in (Path(os.environ[f], "Google/Chrome/Application/chrome.exe") for f in ("ProgramFiles", "ProgramFiles(x86)")) if p.exists())
     subprocess.Popen([str(chrome), "--no-first-run", "--no-default-browser-check", "about:blank"])  # the owner has it open already
-    time.sleep(6)
+    welcome(desk)
     print("open:", [(w.title, w.program, w.kind) for w in desk.windows()])
 
     seen = step("open the site in Chrome", lambda: hands.open(site + "/", "chrome"))

@@ -86,6 +86,13 @@ for name, age in (("tv_export_7505f.png", 0.05), ("invoice march.txt", 3), ("ADA
 cfg = Config(data_dir=work / "gate", workspace=work / "workspace", readable_roots=[downloads], socket="tcp:127.0.0.1:8764", mode="dev", screen_enabled=True, camera_enabled=True)
 cfg.data_dir.mkdir()
 desk = Desk()
+for _ in range(6):  # a brand-new Chrome sometimes asks to sign in first; the owner's did that long ago
+    time.sleep(2)
+    for window in [w for w in desk.windows() if w.program == "chrome"]:
+        if button := next((t for t in desk.things(window) if t.words == "Stay signed out"), None):
+            print("  Chrome's welcome: clicked away")
+            desk.activate(window)
+            desk.click(*button.middle)
 gate = app.build(cfg, desk=desk)
 gate.pin.set(PIN)
 gate.store.set("greeted", "2")
