@@ -1,3 +1,5 @@
+import os
+import socket
 import sys
 from pathlib import Path
 
@@ -14,13 +16,20 @@ PIN = "correct horse"
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # the same thing on Windows
     (tmp_path / "home/Movies").mkdir(parents=True)
     return tmp_path / "home"
 
 
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 @pytest.fixture
 def config(home):
-    return Config(data_dir=home / "gate", workspace=home / "work", readable_roots=[home / "Movies"], demo=True, socket=str(home / "g.sock"),
+    return Config(data_dir=home / "gate", workspace=home / "work", readable_roots=[home / "Movies"], demo=True, socket=f"tcp:127.0.0.1:{free_port()}" if os.name == "nt" else str(home / "g.sock"),
                   bot_token="555:SECRET", owner_telegram_id=42)
 
 

@@ -7,6 +7,7 @@ and unknown methods are refused.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
 import secrets
@@ -14,6 +15,7 @@ import socketserver
 import threading
 from pathlib import Path
 
+from jarvis_common.system import WINDOWS
 from jarvis_common.transport import is_tcp, peer_uid, read_line, tcp_parts, write_line
 
 from .core import Gate
@@ -47,7 +49,14 @@ class Rpc:
     def trusted(self, handler) -> bool:
         if is_tcp(self.config.socket):
             token = (read_line(handler.rfile) or {}).get("token", "")
-            return hmac.compare_digest(str(token), self.config.token_file.read_text().strip())
+            if self.config.mode == "locked":
+                known, token = self.config.key_hash_file, hashlib.sha256(str(token).encode()).hexdigest()
+            else:
+                known = self.config.token_file
+            right = hmac.compare_digest(str(token).encode(), known.read_text(encoding="utf-8").strip().encode())
+            if not right:
+                self.gate.store.audit("connection_refused")
+            return right
         uid = peer_uid(handler.connection)
         allowed = self.config.agent_uid if self.config.mode == "locked" else os.getuid()
         if uid != allowed:
@@ -65,8 +74,9 @@ class Rpc:
 
     def start(self) -> None:
         if is_tcp(self.config.socket):
-            self.config.token_file.touch(mode=0o600)
-            self.config.token_file.write_text(secrets.token_hex(32))
+            if self.config.mode != "locked":
+                self.config.token_file.touch(mode=0o600)
+                self.config.token_file.write_text(secrets.token_hex(32), encoding="utf-8")
             base, address = socketserver.ThreadingTCPServer, tcp_parts(self.config.socket)
         else:
             path = Path(self.config.socket).expanduser()
@@ -75,7 +85,7 @@ class Rpc:
             base, address = socketserver.ThreadingUnixStreamServer, str(path)
 
         class Server(base):
-            daemon_threads, allow_reuse_address, owner = True, True, self
+            daemon_threads, allow_reuse_address, owner = True, not WINDOWS, self  # on Windows, "reuse" lets others take the port
 
         self._server = Server(address, _Handler)
         if not is_tcp(self.config.socket):

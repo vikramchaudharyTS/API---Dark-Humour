@@ -64,7 +64,8 @@ class Service:
                     for brain in {id(b): b for b in (self.main, self.local) if b}.values():
                         brain.reset()
                     return self._say("Fresh start. I still have my saved memories.")
-                self._say(self.main.run(self._stamp(event["text"])))
+                spoken = prompts.SPOKEN if event.get("via") == "voice" else ""
+                self._say(self.main.run(self._stamp(spoken + event["text"])))
             elif kind == "request_result":
                 self._outcome(event)
             elif kind == "telegram_message":
@@ -110,7 +111,7 @@ class Service:
         for schedule in self.cfg.schedules:
             key, today = f"schedule:{schedule.at}:{schedule.prompt[:80]}", f"{now:%Y-%m-%d}"
             late = (now.hour * 60 + now.minute) - (int(schedule.at[:2]) * 60 + int(schedule.at[3:]))
-            # Up to an hour late still counts (the Mac was asleep); later than that, skip the day.
+            # Up to an hour late still counts (the computer was asleep); later than that, skip the day.
             if DAYS[now.weekday()] in schedule.days and 0 <= late < 60 and self.memory.get(key) != today:
                 self.memory.set(key, today)
                 try:
@@ -125,17 +126,17 @@ class Service:
         self.telegram_ready()
         self.schedules_due()
 
-    def forever(self) -> None:
-        while True:
+    def forever(self, changed=lambda: False) -> None:
+        """Until the settings change (returns) or the gate goes away (raises GateDown)."""
+        while not changed():
             try:
                 self.step()
-            except GateDown as err:
-                print(f"{err}; retrying")
-                time.sleep(5)
+            except GateDown:
+                raise
             except Exception:  # one bad event must not end the assistant
                 traceback.print_exc()
                 time.sleep(1)
                 try:
                     self._say("Something went wrong inside me on that one. The details are in my log.")
-                except (GateDown, RuntimeError):
+                except RuntimeError:
                     pass

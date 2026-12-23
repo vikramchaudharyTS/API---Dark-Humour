@@ -58,6 +58,7 @@ class Gate:
         self.pin = Pin(store)
         self.on_pending = []  # callables that tell the owner about a new request
         self.on_say = []
+        self.last_via = ""  # where the owner last talked to Jarvis: dashboard, telegram or voice
         self._results: dict[str, dict] = {}
         self._ui_lock = threading.Lock()
         interrupted = store.query("SELECT id FROM requests WHERE status='running'")
@@ -319,6 +320,11 @@ class Gate:
                 self._results.pop(request_id, None)
 
     # ------------------------------------------------------------------ messages
+    def owner_said(self, text: str, via: str) -> None:
+        self.last_via = via
+        self.store.say(text, "you")
+        self.store.put_event("owner_message", text=text, via=via)
+
     def say(self, text: str, kind: str = "reply") -> None:
         self.store.say(text, kind)
         for tell in self.on_say:

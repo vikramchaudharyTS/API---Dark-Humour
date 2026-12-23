@@ -1,0 +1,9 @@
+# Everything the Windows app needs, gate and brain together. After changing it: deploy/windows/build.sh --update
+-r ../../requirements-gate.txt
+-r ../../requirements-brain.txt
+sounddevice>=0.5
+numpy>=2
+onnxruntime>=1.20
+pystray>=0.19
+comtypes>=1.4
+msvc-runtime

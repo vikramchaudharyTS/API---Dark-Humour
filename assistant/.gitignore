@@ -10,3 +10,4 @@ brain.env
 *.db
 client_secret*.json
 youtube_token.json
+dist/

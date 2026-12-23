@@ -116,6 +116,7 @@ def test_hourly_limit_holds_even_with_permission(gate, ask, settle, telegram):
 
 @pytest.mark.parametrize("action,args", [("shell.run", {"command": "true"}), ("mac.applescript", {"script": "beep"}), ("files.trash", {"path": "x"})])
 def test_dangerous_actions_can_never_get_standing_permission(gate, ask, action, args):
+    gate.handlers.setdefault(action, lambda **args: "done")  # AppleScript is only switched on on a Mac
     with pytest.raises(Refused, match="every time"):
         approve(gate, ask(action, **args), grant_minutes=10)
 
@@ -285,6 +286,7 @@ def test_config_can_only_tighten(gate, ask, monkeypatch, config):
         approve(gate, ask("telegram.send", chat_id=ALI, text="x"), grant_minutes=5)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has its own check, see tests/windows")
 def test_locked_mode_refuses_to_pretend(config, tmp_path):
     config.agent_uid = os.getuid()
     assert any("same user" in p for p in settings.lock_problems(config))

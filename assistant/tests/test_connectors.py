@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import stat
+import sys
 import subprocess
 import threading
 from datetime import datetime, timedelta, timezone
@@ -10,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from jarvis_gate.connectors import web as web_module
-from jarvis_gate.connectors.computer import Mac
+from jarvis_gate.connectors.computer import Computer, pick_app
 from jarvis_gate.connectors.phone import Phone
 from jarvis_gate.connectors.video import Video, ass_file, caption_groups
 from jarvis_gate.connectors.web import Web, html_to_text, public_address
@@ -77,6 +78,7 @@ def test_upload_card_warns_when_youtube_will_lock_it_private():
     assert "lock these as private" in upload_preview([video], audited=False) and "lock" not in upload_preview([video])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for adb is a shell script")
 def test_phone_text_cannot_become_a_command(tmp_path):
     fake = tmp_path / "adb"
     fake.write_text(f'#!/bin/sh\nshift\necho "$@" >> {tmp_path}/log\n')
@@ -92,8 +94,8 @@ def test_phone_text_cannot_become_a_command(tmp_path):
 
 def test_shell_reports_failure_and_hides_the_gates_environment(config, monkeypatch):
     monkeypatch.setenv("SECRET_TOKEN", "leak")
-    mac = Mac(config)
-    assert "leak" not in mac.shell("env")
+    mac = Computer(config)
+    assert "leak" not in mac.shell("Get-ChildItem env:" if sys.platform == "win32" else "env")
     with pytest.raises(RuntimeError, match="exit code 3"):
         mac.shell("exit 3")
     with pytest.raises(RuntimeError, match="stopped after 1"):
@@ -101,8 +103,11 @@ def test_shell_reports_failure_and_hides_the_gates_environment(config, monkeypat
 
 
 def test_shell_leaves_nothing_running(config, home):
-    Mac(config).shell(f"(sleep 1; touch {home}/late) >/dev/null 2>&1 &")
-    threading.Event().wait(1.5)
+    if sys.platform == "win32":
+        Computer(config).shell(f"Start-Process -WindowStyle Hidden powershell.exe '-NoProfile -Command Start-Sleep 1; New-Item {home}\\late'")
+    else:
+        Computer(config).shell(f"(sleep 1; touch {home}/late) >/dev/null 2>&1 &")
+    threading.Event().wait(4 if sys.platform == "win32" else 1.5)
     assert not (home / "late").exists()
 
 
@@ -142,3 +147,13 @@ def test_search_results_become_openable(gate, config):
 
 def test_html_to_text():
     assert html_to_text("<div>a<br>b</div><style>x</style>") == "a\nb"
+
+
+def test_app_names_are_matched_carefully():
+    apps = [{"Name": n, "AppID": n} for n in ("Google Chrome", "Discord", "Discord PTB", "Spotify")]
+    assert pick_app("discord", apps)["Name"] == "Discord"
+    assert pick_app("chrome", apps)["Name"] == "Google Chrome"
+    with pytest.raises(ValueError, match="several"):
+        pick_app("o", apps)
+    with pytest.raises(ValueError, match="no installed app"):
+        pick_app("photoshop", apps)

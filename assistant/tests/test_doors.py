@@ -1,25 +1,24 @@
 """The three ways in: the AI's socket, the dashboard, and the Telegram bot."""
 
+import hashlib
 import json
-import socket
+import os
 import urllib.error
 import urllib.request
 
 import pytest
 
-from conftest import PIN
+from conftest import PIN, free_port
 from jarvis_brain.gate_client import GateClient, GateDown
 from jarvis_gate.bot import Bot
 from jarvis_gate.dashboard import Dashboard
 from jarvis_gate.rpc import Rpc
 
 
-@pytest.fixture(params=["unix", "tcp"])
+@pytest.fixture(params=["tcp"] if os.name == "nt" else ["unix", "tcp"])
 def client(gate, config, request):
     if request.param == "tcp":
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            config.socket = f"tcp:127.0.0.1:{probe.getsockname()[1]}"
+        config.socket = f"tcp:127.0.0.1:{free_port()}"
     rpc = Rpc(gate)
     rpc.start()
     yield GateClient(config.socket, str(config.token_file))
@@ -43,6 +42,22 @@ def test_wrong_token_or_user_gets_nothing(gate, config, client, tmp_path):
         config.mode, config.agent_uid, bad = "locked", 54321, client  # expects somebody else
     with pytest.raises(GateDown):
         bad.call("manifest")
+
+
+def test_windows_lock_only_opens_for_the_ais_own_key(gate, config, tmp_path):
+    config.mode, config.socket, config.code_dir = "locked", f"tcp:127.0.0.1:{free_port()}", tmp_path / "installed/app"
+    config.code_dir.mkdir(parents=True)
+    config.key_hash_file.write_text(hashlib.sha256(b"the key").hexdigest())
+    for name, text in (("right", "the key"), ("wrong", "guess"), ("hash", config.key_hash_file.read_text())):  # the fingerprint is not the key
+        (tmp_path / name).write_text(text)
+    rpc = Rpc(gate)
+    rpc.start()
+    assert not config.token_file.exists()
+    assert GateClient(config.socket, str(tmp_path / "right")).call("manifest")
+    for bad in ("wrong", "hash"):
+        with pytest.raises(GateDown):
+            GateClient(config.socket, str(tmp_path / bad)).call("manifest")
+    rpc.stop()
 
 
 # --- dashboard ----------------------------------------------------------------------------

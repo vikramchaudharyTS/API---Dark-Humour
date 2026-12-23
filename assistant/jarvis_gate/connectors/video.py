@@ -12,20 +12,24 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from jarvis_common.system import NO_WINDOW, WINDOWS
+
 MAX_SHORT_SECONDS = 180  # YouTube's limit for a Short
 _ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart"]
 _LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"  # -14 LUFS is what YouTube normalises to
 
 
-# Homebrew keeps the full build (the one that can draw captions) outside the normal path.
-_FULL_BUILDS = ("/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin")
+# Homebrew keeps the full build (the one that can draw captions) outside the normal path,
+# and a running program doesn't notice what winget has just installed.
+_FULL_BUILDS = ("/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin", os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links"))
+_INSTALL = "winget install Gyan.FFmpeg" if WINDOWS else "brew install ffmpeg-full"
 
 
 def _run(args: list[str], cwd: str | None = None) -> str:
     program = shutil.which(args[0], path=os.pathsep.join([*_FULL_BUILDS, os.environ.get("PATH", "")]))
     if not program:
-        raise RuntimeError(f"{args[0]} is not installed (macOS: brew install ffmpeg-full)")
-    done = subprocess.run([program, *args[1:]], cwd=cwd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+        raise RuntimeError(f"{args[0]} is not installed ({_INSTALL})")
+    done = subprocess.run([program, *args[1:]], cwd=cwd, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     if done.returncode:
         raise RuntimeError(f"{args[0]} failed: {done.stderr.strip()[-600:]}")
     return done.stdout + done.stderr
@@ -111,8 +115,8 @@ class Video:
         if not path.exists():
             segments = self._transcriber(file, language)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(segments, ensure_ascii=False))
-        segments = json.loads(path.read_text())
+            path.write_text(json.dumps(segments, ensure_ascii=False), encoding="utf-8")
+        segments = json.loads(path.read_text(encoding="utf-8"))
         return {"saved": str(path), "lines": [f"[{s['start']:.1f}-{s['end']:.1f}] {s['text']}" for s in segments]}
 
     # --- improving -----------------------------------------------------------------
@@ -170,9 +174,9 @@ class Video:
             transcript = self._transcript_path(file)
             if not transcript.exists():
                 raise ValueError("run video.transcribe on this file first, or set captions to false")
-            words = [w for s in json.loads(transcript.read_text()) for w in s["words"]]
+            words = [w for s in json.loads(transcript.read_text(encoding="utf-8")) for w in s["words"]]
             if not re.search(r"^ *\S+ +ass ", _run(["ffmpeg", "-hide_banner", "-filters"]), re.M):
-                raise RuntimeError("this ffmpeg build can't draw captions; install one with libass (macOS: brew install ffmpeg-full)")
+                raise RuntimeError(f"this ffmpeg build can't draw captions; install one with libass ({_INSTALL})")
         folder = self._cfg.workspace / "shorts" / _slug(Path(file).stem)
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -186,7 +190,7 @@ class Video:
                          "[b]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
             with tempfile.TemporaryDirectory() as temp:
                 if captions:
-                    Path(temp, "captions.ass").write_text(ass_file(caption_groups(words, clip["start"], clip["end"])))
+                    Path(temp, "captions.ass").write_text(ass_file(caption_groups(words, clip["start"], clip["end"])), encoding="utf-8")
                     graph += ",ass=captions.ass"
                 sound = ["-map", "0:a:0", "-af", _LOUDNESS] if info["has_audio"] else []
                 _run(["ffmpeg", "-hide_banner", "-nostdin", "-y", "-ss", f"{clip['start']:.3f}", *_input(file), "-t", f"{clip['end'] - clip['start']:.3f}",

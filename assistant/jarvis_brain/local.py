@@ -20,7 +20,7 @@ class LocalBrain:
 
     def _ask(self) -> dict:
         self._trim()
-        body = {"model": self._cfg.local_model, "stream": False, "tools": self._tools, "options": {"num_ctx": self._cfg.local_context},
+        body = {"model": self._cfg.local_model, "stream": False, "think": self._cfg.local_thinking, "tools": self._tools, "options": {"num_ctx": self._cfg.local_context},
                 "messages": [{"role": "system", "content": self._system}, *self._messages]}
         request = urllib.request.Request(self._cfg.local_url.rstrip("/") + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
         try:

@@ -8,6 +8,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from jarvis_common.system import WINDOWS, windows_folder
+
 TELEGRAM_SERVICE = 777000  # sends login codes; reading it would let anyone take the account
 
 
@@ -16,6 +18,8 @@ def default_data_dir() -> Path:
         return Path(override).expanduser()
     if sys.platform == "darwin":
         return Path.home() / "Library/Application Support/JarvisGate"
+    if WINDOWS:
+        return windows_folder("LOCALAPPDATA", str(Path.home() / "AppData/Local")) / "JarvisGate"
     return Path.home() / ".jarvis-gate"
 
 
@@ -44,6 +48,13 @@ class Config:
     phone_serial: str = ""
     whisper_model: str = "small"
     brave_api_key: str = ""
+    voice_enabled: bool = True
+    voice_model: str = "small"
+    voice_language: str = ""
+    voice_sensitivity: float = 0.5
+    voice_speak: bool = True
+    voice_when_locked: bool = True
+    voice_keep_awake: bool = True
     demo: bool = False
 
     @property
@@ -59,11 +70,16 @@ class Config:
     def token_file(self) -> Path:
         return self.data_dir / "brain-token"
 
+    @property
+    def key_hash_file(self) -> Path:
+        """Windows, locked mode: fingerprint of the key that only the AI's account can read."""
+        return self.code_dir.parent / "brain-key.sha256"
+
 
 def load(data_dir: Path | None = None) -> Config:
     data_dir = data_dir or default_data_dir()
     path = data_dir / "gate.toml"
-    raw = tomllib.loads(path.read_text()) if path.exists() else {}
+    raw = tomllib.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     cfg = Config(data_dir=data_dir)
     gate = raw.pop("gate", {})
     simple = {"mode": str, "agent_uid": int, "socket": str, "dashboard_port": int, "approval_minutes": int}
@@ -83,6 +99,8 @@ def load(data_dir: Path | None = None) -> Config:
         "phone": {"enabled": "phone_enabled", "serial": "phone_serial"},
         "video": {"whisper_model": "whisper_model"},
         "web": {"brave_api_key": "brave_api_key"},
+        "voice": {"enabled": "voice_enabled", "model": "voice_model", "language": "voice_language", "sensitivity": "voice_sensitivity",
+                  "speak": "voice_speak", "when_locked": "voice_when_locked", "keep_awake": "voice_keep_awake"},
     }
     unknown = [f"gate.{k}" for k in gate]
     for section, fields in sections.items():
@@ -99,14 +117,18 @@ def load(data_dir: Path | None = None) -> Config:
     if cfg.mode not in ("dev", "locked"):
         raise SystemExit("gate.mode must be 'dev' or 'locked'")
     if not cfg.socket:
-        cfg.socket = "tcp:127.0.0.1:8764" if sys.platform == "win32" else str(data_dir / "gate.sock")
+        cfg.socket = "tcp:127.0.0.1:8764" if WINDOWS else str(data_dir / "gate.sock")
     return cfg
 
 
 def lock_problems(cfg: Config) -> list[str]:
     """Reasons the lock would not actually hold. Empty means it does."""
     problems = []
-    if sys.platform == "win32" or cfg.socket.startswith("tcp:"):
+    if WINDOWS:
+        from .winlock import problems as windows_problems
+
+        return windows_problems(cfg)
+    if cfg.socket.startswith("tcp:"):
         return ["locked mode needs macOS or Linux and a Unix socket"]
     if cfg.agent_uid is None:
         problems.append("gate.agent_uid is not set, so the gate can't tell who is calling")

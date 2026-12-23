@@ -8,6 +8,8 @@ import shlex
 import struct
 import subprocess
 
+from jarvis_common.system import NO_WINDOW, WINDOWS
+
 KEYS = {"home": 3, "back": 4, "recents": 187, "enter": 66, "power": 26, "volume_up": 24, "volume_down": 25}
 
 
@@ -17,9 +19,9 @@ class Phone:
 
     def _adb(self, *args: str) -> bytes:
         try:
-            done = subprocess.run([*self._base, *args], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            done = subprocess.run([*self._base, *args], capture_output=True, timeout=30, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
         except FileNotFoundError:
-            raise RuntimeError("adb is not installed (macOS: brew install android-platform-tools)") from None
+            raise RuntimeError("adb is not installed (" + ("winget install Google.PlatformTools" if WINDOWS else "brew install android-platform-tools") + ")") from None
         if done.returncode:
             raise RuntimeError((done.stderr or done.stdout).decode(errors="replace")[:500])
         return done.stdout

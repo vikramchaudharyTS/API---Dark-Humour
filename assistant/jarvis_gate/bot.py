@@ -118,5 +118,4 @@ class Bot:
         elif text == "/start":
             self._send("Connected. Write to me here any time.\n/pending  show waiting approvals\n/new  start a fresh conversation\n/stop  emergency stop")
         else:
-            self.gate.store.say(text, "you")
-            self.gate.store.put_event("owner_message", text=text)
+            self.gate.owner_said(text, "telegram")

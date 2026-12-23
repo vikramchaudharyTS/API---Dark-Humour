@@ -2,8 +2,9 @@
 
 On macOS/Linux this is a Unix socket and the kernel tells the gate which user is on
 the other end, so the brain can't pretend to be someone else. Windows has no such
-socket in Python, so there it is a localhost port plus a token file; that is only
-accepted in dev mode.
+socket in Python, so there it is a localhost port plus a secret key. In locked mode the
+key is in a file that Windows only lets the AI's own account read, so holding the key
+proves who is calling.
 """
 
 from __future__ import annotations
@@ -62,7 +63,7 @@ def write_line(stream, message: dict) -> None:
 def connect(address: str, token_file: str | None = None, timeout: float | None = None) -> socket.socket:
     if is_tcp(address):
         sock = socket.create_connection(tcp_parts(address), timeout=timeout)
-        token = Path(os.path.expanduser(token_file or "")).read_text().strip()
+        token = Path(os.path.expanduser(token_file or "")).read_text(encoding="utf-8").strip()
         sock.sendall(json.dumps({"token": token}).encode() + b"\n")
         return sock
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

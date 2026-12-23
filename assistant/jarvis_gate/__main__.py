@@ -48,10 +48,7 @@ def init(cfg, args) -> None:
 
 
 def run(cfg, args) -> None:
-    from .app import build
-    from .bot import Bot
-    from .dashboard import Dashboard
-    from .rpc import Rpc
+    from .app import start
 
     if args.demo:
         cfg = replace(cfg, demo=True)
@@ -64,14 +61,7 @@ def run(cfg, args) -> None:
     count, bad = store.verify_audit()
     if bad is not None:
         print(f"WARNING: the activity log was altered at entry {bad}.")
-    gate = build(cfg, store)
-    for start in gate.starters:
-        start()
-    if cfg.bot_token and cfg.owner_telegram_id:
-        Bot(gate).start()
-    store.audit("started", mode=cfg.mode, demo=cfg.demo)
-    Rpc(gate).start()
-    Dashboard(gate, ["test mode, Jarvis runs as your own user"] if cfg.mode == "dev" else []).start()
+    gate, _ = start(cfg, store)
     print(f"Gate running ({cfg.mode} mode{', demo accounts' if cfg.demo else ''}).\nDashboard: http://127.0.0.1:{cfg.dashboard_port}\nCtrl+C to quit.")
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())

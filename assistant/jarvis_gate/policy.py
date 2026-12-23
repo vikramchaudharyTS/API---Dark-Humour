@@ -21,6 +21,7 @@ from enum import IntEnum
 from types import MappingProxyType
 
 from jarvis_common.schema import obj
+from jarvis_common.system import WINDOWS
 
 from . import paths
 
@@ -132,14 +133,14 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
                         obj(path=PATH, text={"type": "string", "maxLength": 500_000})),
     "files.trash": Rule(K, "Move a file or folder to Jarvis's trash folder. Nothing is deleted for good.", obj(path=PATH)),
     # --- This computer --------------------------------------------------------------
-    "mac.open_app": Rule(G, "Open an application by name.", obj(name=SHORT), scope="name", max_grant_minutes=60 * 24),
-    "mac.open_url": Rule(K, "Open a web address in the owner's browser.", obj(url={"type": "string", "minLength": 8, "maxLength": 2000})),
+    "computer.open_app": Rule(G, "Open an application by name.", obj(name=SHORT), scope="name", max_grant_minutes=60 * 24),
+    "computer.open_url": Rule(K, "Open a web address in the owner's browser.", obj(url={"type": "string", "minLength": 8, "maxLength": 2000})),
     "mac.run_shortcut": Rule(G, "Run one of the owner's Apple Shortcuts by exact name. Also the way to do things on an iPhone.",
                              obj(["name"], name=SHORT, input=STR), scope="name", max_grant_minutes=60 * 24, controls_ui=True),
     "mac.list_shortcuts": Rule(A, "List the owner's Apple Shortcuts.", obj()),
     "mac.applescript": Rule(K, "Run AppleScript. The owner sees the full script first.",
                             obj(script={"type": "string", "minLength": 1, "maxLength": 3000}), untrusted=True, controls_ui=True),
-    "shell.run": Rule(K, "Run a shell command as the owner. The owner sees the full command first. Prefer a specific tool when one exists.",
+    "shell.run": Rule(K, f"Run a {'PowerShell' if WINDOWS else 'shell'} command as the owner. The owner sees the full command first. Prefer a specific tool when one exists.",
                       obj(["command"], command={"type": "string", "minLength": 1, "maxLength": 3000},
                           timeout={"type": "integer", "minimum": 1, "maximum": 600}), untrusted=True, controls_ui=True),
     # --- Screen: same names and inputs as Claude's computer toolset ------------------

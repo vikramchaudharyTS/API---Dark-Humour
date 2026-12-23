@@ -1,9 +1,11 @@
-"""This computer: apps, Shortcuts, AppleScript, shell, and the screen itself."""
+"""This computer: apps, commands, Shortcuts and AppleScript on a Mac, and the screen itself."""
 
 from __future__ import annotations
 
 import base64
+import ctypes
 import io
+import json
 import math
 import os
 import signal
@@ -12,24 +14,53 @@ import sys
 import time
 import types
 
+from jarvis_common.system import NO_WINDOW, WINDOWS
+
 MAX_OUTPUT = 30_000
 SCREEN_LONG_EDGE = 1366  # what the model sees; clicks are scaled back up
 
 
+_ENVIRONMENT = ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SHELL") if not WINDOWS else (
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH", "APPDATA",
+    "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "PUBLIC", "TEMP", "TMP", "PSMODULEPATH", "OS",
+    "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
+
+
+def _group(process):
+    """Returns a function that stops the program and everything it started, even after it has ended itself."""
+    if WINDOWS:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = ctypes.c_void_p
+        kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        job = kernel.CreateJobObjectW(None, None)
+        if not job or not kernel.AssignProcessToJobObject(job, int(process._handle)):
+            process.kill()
+            raise ctypes.WinError(ctypes.get_last_error())
+        return lambda: (kernel.TerminateJobObject(job, 1), kernel.CloseHandle(job))
+
+    def end():
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return end
+
+
 def _capture(args: list[str], timeout: int = 60, text_in: str | None = None) -> str:
     """Run a program and its children, and make sure none of them outlive it."""
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SHELL") if k in os.environ}
+    env = {k: os.environ[k] for k in _ENVIRONMENT if k in os.environ}
     process = subprocess.Popen(args, stdin=subprocess.PIPE if text_in is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True, env=env, cwd=os.path.expanduser("~"))
+                               stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", start_new_session=True,
+                               env=env, cwd=os.path.expanduser("~"), creationflags=NO_WINDOW)
+    end = _group(process)
     try:
         output, _ = process.communicate(text_in, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"stopped after {timeout} seconds") from None
     finally:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        end()
     if len(output) > MAX_OUTPUT:
         output = output[:MAX_OUTPUT] + f"\n… cut, {len(output):,} characters in total"
     if process.returncode:
@@ -44,22 +75,55 @@ def sandbox_profile(config) -> str:
             f"(deny file-write* (subpath {quote(config.code_dir)}))")
 
 
-class Mac:
+def powershell(command: str) -> list[str]:
+    script = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command
+    return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()]
+
+
+def pick_app(name: str, apps: list[dict]) -> dict:
+    """The installed app the owner means: the exact name, else the only one that starts with or contains it."""
+    wanted = name.casefold().strip()
+    for fits in (str.__eq__, str.startswith, str.__contains__):
+        found = {a["AppID"]: a for a in apps if fits(a["Name"].casefold(), wanted)}
+        if len(found) == 1:
+            return next(iter(found.values()))
+        if found:
+            raise ValueError("several apps match, use one exact name: " + ", ".join(sorted(a["Name"] for a in found.values())[:10]))
+    raise ValueError(f"no installed app is called {name!r}")
+
+
+class Computer:
     def __init__(self, config):
         self._cfg = config
 
     def open_app(self, name: str) -> str:
         if name.startswith("-"):
             raise ValueError("not an app name")
+        if WINDOWS:  # Get-StartApps also knows Store apps, which have no program file to start
+            apps = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
+            app = pick_app(name, apps)
+            subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app["AppID"]])
+            return f"opened {app['Name']}"
         _capture(["open", "-a", name])
         return f"opened {name}"
 
     def open_url(self, url: str) -> str:
         if not url.startswith(("https://", "http://")):
             raise ValueError("only http(s) addresses")
-        _capture(["open", url] if sys.platform == "darwin" else ["xdg-open", url])
+        if WINDOWS:
+            os.startfile(url)
+        else:
+            _capture(["open", url] if sys.platform == "darwin" else ["xdg-open", url])
         return "opened"
 
+    def shell(self, command: str, timeout: int = 60) -> str:
+        args = powershell(command) if WINDOWS else ["/bin/sh", "-c", command]
+        if sys.platform == "darwin":
+            args = ["sandbox-exec", "-p", sandbox_profile(self._cfg), *args]
+        return _capture(args, timeout)
+
+
+class Mac:
     def list_shortcuts(self) -> list[str]:
         return _capture(["shortcuts", "list"]).splitlines()
 
@@ -70,12 +134,6 @@ class Mac:
 
     def applescript(self, script: str) -> str:
         return _capture(["osascript", "-"], 120, script)
-
-    def shell(self, command: str, timeout: int = 60) -> str:
-        args = ["/bin/sh", "-c", command]
-        if sys.platform == "darwin":
-            args = ["sandbox-exec", "-p", sandbox_profile(self._cfg), *args]
-        return _capture(args, timeout)
 
 
 _KEYS = {"return": "enter", "page_up": "pageup", "page_down": "pagedown", "backspace": "backspace", "escape": "esc"}

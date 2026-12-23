@@ -5,6 +5,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from jarvis_common.system import WINDOWS
+
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -34,6 +36,7 @@ class Config:
     local_model: str = "qwen3.5:27b"
     local_url: str = "http://127.0.0.1:11434"
     local_context: int = 32768
+    local_thinking: bool = False  # slower, sometimes smarter
     gate: str = ""
     gate_token_file: str = ""
     telegram_watch: str = "off"  # off | notify | reply
@@ -42,12 +45,12 @@ class Config:
     schedules: list[Schedule] = field(default_factory=list)
 
 
-def load() -> Config:
-    home = Path(os.environ.get("JARVIS_BRAIN_DIR", "~/.jarvis-brain")).expanduser()
+def load(home: str = "") -> Config:
+    home = Path(home or os.environ.get("JARVIS_BRAIN_DIR", "~/.jarvis-brain")).expanduser()
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     cfg = Config(home=home)
     path = home / "brain.toml"
-    raw = tomllib.loads(path.read_text()) if path.exists() else {}
+    raw = tomllib.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     schedules = raw.pop("schedule", [])
     telegram = raw.pop("telegram", {})
     values = {**raw.pop("brain", {}), **{f"telegram_{k}": v for k, v in telegram.items()}}
@@ -65,6 +68,6 @@ def load() -> Config:
     if not cfg.gate:
         from jarvis_gate.config import default_data_dir
 
-        cfg.gate = "tcp:127.0.0.1:8764" if os.name == "nt" else str(default_data_dir() / "gate.sock")
+        cfg.gate = "tcp:127.0.0.1:8764" if WINDOWS else str(default_data_dir() / "gate.sock")
         cfg.gate_token_file = str(default_data_dir() / "brain-token")
     return cfg

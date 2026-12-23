@@ -7,6 +7,9 @@ import os
 from enum import Enum
 from pathlib import Path
 
+from jarvis_common.schema import SchemaError
+from jarvis_common.system import WINDOWS
+
 
 class Zone(Enum):
     WORKSPACE = "workspace"
@@ -22,10 +25,21 @@ PROTECTED_HOME = (
     "Library/Application Support/Firefox", "Library/Application Support/Telegram Desktop",
     "Library/Group Containers", "Library/Safari", "Library/LaunchAgents",
     ".config/google-chrome", ".mozilla",
+    *(("AppData",) if WINDOWS else ()),  # browsers, saved passwords, Telegram, what starts at login
 )
 
 
+def _reject_windows_tricks(path: str) -> None:
+    # Even looking at \\\\server\\share makes Windows send that server your login, so this comes before any file access.
+    if path.replace("/", "\\").startswith("\\\\"):
+        raise SchemaError("network and device paths aren't allowed")
+    if ":" in os.path.splitdrive(path)[1]:
+        raise SchemaError("':' can only follow the drive letter")
+
+
 def resolve(path: str, config) -> Path:
+    if WINDOWS:
+        _reject_windows_tricks(path)
     expanded = Path(os.path.expanduser(path))
     if not expanded.is_absolute():
         expanded = config.workspace / expanded

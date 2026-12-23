@@ -1,5 +1,7 @@
-# Optional voice client (runs as you)
+# Optional voice client for macOS and Linux (runs as you). The wake word models need one
+# extra step, because their package lists large libraries that aren't used here:
+#   pip install --no-deps openwakeword==0.4.0
 faster-whisper>=1.1
 sounddevice>=0.5
 numpy>=2
-pyttsx3>=2.98; sys_platform != "darwin"
+onnxruntime>=1.20

@@ -11,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from jarvis_common.system import WINDOWS
+
 from .core import Gate, Refused
 from .policy import RULES, Level
 
@@ -18,10 +20,18 @@ PAGE = Path(__file__).with_name("dashboard.html")
 SESSION_HOURS = 12
 
 
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = not WINDOWS  # on Windows, "reuse" would let another program take over the port and ask for your PIN
+
+
 class Dashboard:
     def __init__(self, gate: Gate, problems: list[str]):
         self.gate, self.config, self.problems = gate, gate.config, problems
         self._sessions: dict[str, float] = {}
+        self.status: dict[str, str] = {}  # what the desktop app is doing, e.g. listening or downloading
+        self.setup_code = ""  # proves that the page choosing the first PIN was opened by the desktop app
+        self.last_seen = 0.0
         self.hosts = {f"127.0.0.1:{self.config.dashboard_port}", f"localhost:{self.config.dashboard_port}", *self.config.dashboard_hosts}
 
     def start(self) -> ThreadingHTTPServer:
@@ -30,10 +40,17 @@ class Dashboard:
         class Handler(_Handler):
             panel = dashboard
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", self.config.dashboard_port), Handler)
-        self.server.daemon_threads = True
+        self.server = _Server(("127.0.0.1", self.config.dashboard_port), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True, name="dashboard").start()
         return self.server
+
+    def first_pin(self, code: str, pin: str) -> str:
+        if self.gate.pin.is_set() or not self.setup_code or not hmac.compare_digest(code.encode(), self.setup_code.encode()):
+            raise Refused("Open Jarvis from its icon near the clock and try again.")
+        self.gate.pin.set(pin)
+        self.gate.store.audit("pin_set")
+        self.setup_code = ""
+        return self.login(pin)
 
     def login(self, pin: str) -> str:
         if not self.gate.pin.check(pin):
@@ -50,6 +67,7 @@ class Dashboard:
     def state(self, since: int) -> dict:
         gate = self.gate
         gate.expire()
+        self.last_seen = time.time()
         pending = []
         for row in gate.pending():
             rule = RULES[row["action"]]
@@ -59,7 +77,7 @@ class Dashboard:
         return {
             "messages": gate.store.query("SELECT * FROM (SELECT * FROM outbox WHERE id>? ORDER BY id DESC LIMIT 200) ORDER BY id", since),
             "pending": pending, "grants": gate.grants(), "paused": gate.paused, "problems": self.problems,
-            "mode": self.config.mode, "demo": self.config.demo,
+            "mode": self.config.mode, "status": [text for text in self.status.values() if text], "demo": self.config.demo,
             "audit": gate.store.query("SELECT seq,ts,event,data FROM audit ORDER BY seq DESC LIMIT 60"),
         }
 
@@ -68,8 +86,7 @@ class Dashboard:
         if path == "/api/chat":
             text = str(body["text"]).strip()[:20_000]
             if text:
-                gate.store.say(text, "you")
-                gate.store.put_event("owner_message", text=text)
+                gate.owner_said(text, "dashboard")
             return {"message": ""}
         if path == "/api/decide":
             return {"message": gate.decide(str(body["id"]), body["approve"] is True, "dashboard", str(body.get("pin", "")), int(body.get("grant_minutes", 0)))}
@@ -129,7 +146,7 @@ class _Handler(BaseHTTPRequestHandler):
         if url.path != "/api/state":
             return self._reply(404, {"error": "not found"})
         if not self.panel.signed_in(self._token()):
-            return self._reply(401, {"error": "sign in"})
+            return self._reply(401, {"error": "sign in", "setup": not self.panel.gate.pin.is_set()})
         since = parse_qs(url.query).get("since", ["0"])[0]
         self._reply(200, self.panel.state(int(since) if since.isdigit() else 0))
 
@@ -146,6 +163,8 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError("expected an object")
             if self.path == "/api/login":
                 return self._reply(200, {"message": "ok"}, self.panel.login(str(body.get("pin", ""))))
+            if self.path == "/api/setup":
+                return self._reply(200, {"message": "ok"}, self.panel.first_pin(str(body.get("code", "")), str(body.get("pin", ""))))
             if not self.panel.signed_in(self._token()):
                 return self._reply(401, {"error": "sign in"})
             self._reply(200, self.panel.post(self.path, body))

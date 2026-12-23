@@ -21,13 +21,13 @@ class Files:
     def read(self, path: str) -> str:
         if os.path.getsize(path) > MAX_READ:
             raise ValueError(f"file is larger than {MAX_READ:,} bytes")
-        return Path(path).read_text(errors="replace")
+        return Path(path).read_text(encoding="utf-8", errors="replace")
 
     def write(self, path: str, text: str) -> str:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f".{target.name}.jarvis-tmp")
-        temporary.write_text(text)
+        temporary.write_text(text, encoding="utf-8")
         if target.exists():
             shutil.copymode(target, temporary)
         os.replace(temporary, target)

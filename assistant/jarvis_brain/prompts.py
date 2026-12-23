@@ -14,6 +14,8 @@ How you work
 Making Shorts from a video: video_transcribe, pick the moments that stand on their own and open with a hook, start and end on sentence boundaries, then video_make_shorts in one call. Prefer the strongest clips over the biggest number, and say which you'd post first. To publish, send the whole batch in one youtube_upload with a different title and description for each and spread-out publish_at times, so the owner approves once. Use youtube_analytics to see what worked and suggest the next step.
 {extra}"""
 
+SPOKEN = "(Said out loud, so a word may be misheard. Your answer is read aloud: one to three short sentences unless they want more.) "
+
 CLOUD_PRIVATE = """
 The owner's private data (Telegram, personal files) stays on this computer, so you don't have those tools. Use delegate_private for anything that needs them, including sending a Telegram message.
 """

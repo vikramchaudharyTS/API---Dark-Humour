@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import sys
+
 from .config import Config
 from .connectors import demo, youtube
-from .connectors.computer import Mac, Screen
+from .connectors.computer import Computer, Mac, Screen
 from .connectors.files import Files
 from .connectors.phone import Phone
 from .connectors.video import Video
@@ -12,6 +14,24 @@ from .connectors.web import Web
 from .core import Gate
 from .policy import RULES
 from .store import Store
+
+
+def start(config: Config, store: Store):
+    """Switch everything on. Returns the gate and its dashboard."""
+    from .bot import Bot
+    from .dashboard import Dashboard
+    from .rpc import Rpc
+
+    gate = build(config, store)
+    dashboard = Dashboard(gate, ["test mode, Jarvis runs as your own user"] if config.mode == "dev" else [])
+    dashboard.start()
+    Rpc(gate).start()
+    for begin in gate.starters:
+        begin()
+    if config.bot_token and config.owner_telegram_id:
+        Bot(gate).start()
+    store.audit("started", mode=config.mode, demo=config.demo)
+    return gate, dashboard
 
 
 def build(config: Config, store: Store | None = None) -> Gate:
@@ -28,8 +48,10 @@ def build(config: Config, store: Store | None = None) -> Gate:
 
     expose("files", Files(config))
     expose("video", Video(config))
-    expose("mac", Mac(config))
-    expose("shell", Mac(config), run="shell")
+    expose("computer", Computer(config))
+    expose("shell", Computer(config), run="shell")
+    if sys.platform == "darwin":
+        expose("mac", Mac())
     expose("web", Web(config, store))
     if not config.brave_api_key:
         handlers.pop("web.search")

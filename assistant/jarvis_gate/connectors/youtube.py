@@ -54,7 +54,7 @@ def login(config) -> None:
     credentials = InstalledAppFlow.from_client_secrets_file(str(secret), SCOPES).run_local_server(port=0)
     target = config.data_dir / "youtube_token.json"
     target.touch(mode=0o600)
-    target.write_text(credentials.to_json())
+    target.write_text(credentials.to_json(), encoding="utf-8")
 
 
 class YouTube:
@@ -68,10 +68,10 @@ class YouTube:
         path: Path = self._cfg.data_dir / "youtube_token.json"
         if not path.exists():
             raise RuntimeError("YouTube isn't connected. Run: python -m jarvis_gate login-youtube")
-        credentials = Credentials.from_authorized_user_info(json.loads(path.read_text()), SCOPES)
+        credentials = Credentials.from_authorized_user_info(json.loads(path.read_text(encoding="utf-8")), SCOPES)
         if not credentials.valid:
             credentials.refresh(Request())
-            path.write_text(credentials.to_json())
+            path.write_text(credentials.to_json(), encoding="utf-8")
         return credentials
 
     def _api(self, name: str = "youtube", version: str = "v3"):
