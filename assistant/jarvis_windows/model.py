@@ -229,8 +229,11 @@ class Model:
     def prepare(self) -> None:
         if not self.running():
             self._choose()
+            swap = False
             while True:
                 weights, vision = self._download()
+                if swap:
+                    self.stop()
                 try:
                     self._start(weights, vision)
                 except RuntimeError:
@@ -238,9 +241,11 @@ class Model:
                         raise
                     continue
                 self._measure()
+                self._trouble = self._complaints()  # finding out what fits can go wrong a few times at the start; that's fine
                 if not (self.card and 0 < self.speed < QUICK and self._step_down("is too slow here")):
                     break
-                self.stop()
+                swap = True  # he can already talk with this one while the quicker one is downloading
+                self.ready.set()
         self._step.ready, self._step.problem = True, ""
         self.ready.set()
 
@@ -256,13 +261,16 @@ class Model:
                 self._step.problem = f"{err}." if isinstance(err, RuntimeError) else "The download stopped. Is the internet working? I'm trying again."
             time.sleep(2 if self.ready.is_set() else 10)
 
-    def _listen_for_trouble(self) -> None:
-        """Pictures need a lot of graphics memory at once. If there isn't enough, a smaller model is better than one that keeps failing."""
+    def _complaints(self) -> int:
         try:
             log = (self._home / "brain-engine.log").read_text(encoding="utf-8", errors="replace")
         except OSError:
-            return
-        found = sum(log.count(words) for words in TROUBLE)
+            return 0
+        return sum(log.count(words) for words in TROUBLE)
+
+    def _listen_for_trouble(self) -> None:
+        """Pictures need a lot of graphics memory at once. If there isn't enough, a smaller model is better than one that keeps failing."""
+        found = self._complaints()
         if found > self._trouble and self._process and self._step_down("ran out of graphics memory"):
             self._step.ready = False
             self.stop()

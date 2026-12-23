@@ -138,7 +138,13 @@ try:
     check("carrying on shopping doesn't", not hands.prepare_click("Continue shopping")[1])
     check("nothing was bought", "BOUGHT" not in desk.windows()[0].title)
 
+    began = time.time()
+    apps = hands._apps.installed(fresh=True)
+    print(f"  {len(apps)} apps in {time.time() - began:.1f} s, for example {[a['Name'] for a in apps[:5]]}")
+    check("he knows the installed apps quickly", len(apps) > 10 and time.time() - began < 15)
+    began = time.time()
     seen = step("open Notepad", lambda: hands.open("Notepad"))
+    check("the first app opens quickly", time.time() - began < 9)
     began = time.time()
     seen = step("open Paint, the second app", lambda: hands.open("Paint"))
     check("a second app opens quickly", time.time() - began < 9 and "paint" in seen.casefold())

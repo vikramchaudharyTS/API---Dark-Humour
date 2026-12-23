@@ -296,6 +296,21 @@ def test_a_slow_brain_makes_way_for_a_quicker_one(tmp_path, monkeypatch):
     assert again.name == model.MODELS["qwen3.5-4b"].label
 
 
+def test_he_can_talk_while_the_quicker_brain_downloads(tmp_path, monkeypatch):
+    did, up = [], {"key": ""}
+    brain = Model(SimpleNamespace(local_model="qwen3.5-9b", local_url="http://127.0.0.1:1", local_context=16384), Step("Brain"), tmp_path)
+    brain.card = "GeForce"
+    monkeypatch.setattr(brain, "running", lambda: bool(up["key"]))
+    monkeypatch.setattr(brain, "_choose", lambda: None)
+    monkeypatch.setattr(brain, "_download", lambda: did.append(("download", brain._key, up["key"], brain.ready.is_set())) or ("w", "v"))
+    monkeypatch.setattr(brain, "_start", lambda weights, vision: up.update(key=brain._key))
+    monkeypatch.setattr(brain, "stop", lambda: up.update(key=""))
+    monkeypatch.setattr(brain, "_measure", lambda: setattr(brain, "speed", 5.0 if up["key"] == "qwen3.5-9b" else 60.0))
+    brain.prepare()
+    assert did == [("download", "qwen3.5-9b", "", False), ("download", "qwen3.5-4b", "qwen3.5-9b", True)]
+    assert up["key"] == "qwen3.5-4b" and brain.speed == 60 and brain.ready.is_set()
+
+
 def test_settings_the_installer_writes_can_be_read(tmp_path, monkeypatch):
     from jarvis_brain import config as brain
     from jarvis_gate import config as gate

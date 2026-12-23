@@ -1,6 +1,6 @@
 import pytest
 
-from jarvis_brain.excuses import excuse, look_up, promise
+from jarvis_brain.excuses import excuse, look_up, needless, promise
 
 
 @pytest.mark.parametrize("said", [  # all of these he really said
@@ -49,3 +49,11 @@ def test_promises_without_doing(said, yes):
 ])
 def test_questions_to_look_up(question, yes):
     assert bool(look_up(question)) is yes
+
+
+@pytest.mark.parametrize("sentence,asked,yes", [
+    ("Want me to open it for you?", "What's the latest thing I downloaded? Have a look at it.", True), ("Do you want me to start it playing?", "resume my Friends episode", True), ("Shall I search for something?", "Open Chrome", False),
+    ("Want me to say something in the channel?", "Open Slack.", False), ("Would you like me to close it?", "open Notepad", False), ("I opened it.", "open it", False),
+])
+def test_asking_whether_to_do_what_was_just_asked(sentence, asked, yes):
+    assert needless(sentence, asked) is yes

@@ -280,6 +280,19 @@ def test_he_does_what_he_says_he_does(jarvis, desk):
     assert say("open Netflix in Chrome")[-1] == "Netflix asks who's watching." and desk.did[-1][0] == "browse"
 
 
+def test_he_uses_the_browser_that_is_open_not_one_he_made_up(jarvis, desk):
+    service, server, say = jarvis([call("pc_open", what="netflix.com", browser="edge"), {"content": "Netflix asks who's watching."}])
+    say("open Netflix")
+    assert desk.did[-1] == ("browse", "https://netflix.com", "chrome")
+
+
+def test_warming_up_is_something_the_model_accepts(jarvis):
+    service, server, say = jarvis([{"content": "H"}])
+    service.local.warm_up()
+    sent = server.requests[0]["body"]["messages"]
+    assert [m["role"] for m in sent] == ["system", "user"] and service.local._messages == []
+
+
 def test_he_may_say_it_when_it_really_didnt_work(jarvis):
     service, server, say = jarvis([call("pc_click", target="Nowhere"), {"content": "I can't click Nowhere, it isn't on the page."}])
     assert say("click Nowhere") == ["I can't click Nowhere, it isn't on the page."] and len(server.requests) == 2

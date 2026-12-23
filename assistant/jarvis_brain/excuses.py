@@ -41,6 +41,18 @@ DO_IT = ("(From the gatekeeper; the owner doesn't see this.) You said you would 
          "Use your tools now and do it. Say nothing about this note.")
 
 
+JUST_DO_IT = ("(From the gatekeeper; the owner doesn't see this.) You were about to ask “{said}”, but the owner already asked for that. Do it now with your tools ({tools} and the others), "
+              "then tell them what came of it. Say nothing about this note.")
+_OFFER = re.compile(r"\b(?:want me to|would you like me to|shall i|should i)(?: \w+){0,2}? (\w+)\b")
+_SAME = tuple(frozenset(words.split()) for words in ("open look see view check show read pull take describe examine have", "play start resume continue watch", "search find look google", "close quit exit", "sort organize organise tidy clean clear arrange move", "click press select pick choose"))
+
+
+def needless(sentence: str, asked: str) -> bool:
+    """"Want me to open it?" when the owner just said "have a look at it"."""
+    offer, wanted = _OFFER.search(plain(sentence)), set(plain(asked).split())
+    return bool(offer) and any(offer[1] in same and same & wanted for same in _SAME)
+
+
 def plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w ]+", " ", re.sub(r"['’]", "", text)).casefold().split())
 

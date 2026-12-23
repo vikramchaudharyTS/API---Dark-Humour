@@ -34,7 +34,11 @@ class Stopped(Exception):
 
 
 class Excuse(Exception):
-    """It was about to say it can't do something it can."""
+    """It was about to say it can't do something it can, or to ask whether it should do what the owner just asked."""
+
+    def __init__(self, said: str, note: str):
+        super().__init__(said)
+        self.note = note
 
 
 class _Stream:
@@ -127,6 +131,7 @@ class LocalBrain:
         self._where = where or (lambda: {"url": config.local_url or "http://127.0.0.1:8080"})
         self._tools = [{"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}} for t in toolbox.tools.values()]
         self._longest = config.local_context * 3 // 6  # characters of one tool result, or a single web page fills the model's memory
+        self._asked = ""  # what the owner said last
         self.slot = 0  # which of the engine's two conversations this is; 1 is for his own thoughts
         self.reset()
 
@@ -162,7 +167,9 @@ class LocalBrain:
         def pass_on(new: list[str]) -> bool:
             for sentence in new:
                 if honest and not calls and excuses.excuse(sentence):
-                    raise Excuse(sentence)
+                    raise Excuse(sentence, excuses.TOOLS)
+                if honest and not calls and excuses.needless(sentence, self._asked):
+                    raise Excuse(sentence, excuses.JUST_DO_IT)
             return all([tell(s) for s in new]) if tell else True
         try:
             for piece in _Stream(self._where(), self._with_tools(), stop=(lambda: not tell("")) if tell else None):
@@ -200,9 +207,11 @@ class LocalBrain:
     def warm_up(self) -> None:
         """Load the model and let it read its instructions, so the first answer doesn't have to wait for that."""
         try:
-            list(_Stream(self._where(), self._with_tools(max_tokens=1)))
-        except BrainError:
-            pass
+            hello = [] if self._messages else [{"role": "user", "content": "Hello"}]  # the model's template refuses a conversation in which nobody has said anything
+            body = self._with_tools(max_tokens=1)
+            list(_Stream(self._where(), {**body, "messages": body["messages"] + hello}))
+        except BrainError as err:
+            print(f"warming up: {err}")
 
     def think(self, system: str, text: str, shape: dict, stop=None, pictures: list[dict] = (), longest: int = 700) -> dict | None:
         """A thought of its own, outside the conversation and without tools. None if it was interrupted or came out broken."""
@@ -253,13 +262,18 @@ class LocalBrain:
                 message["content"] = [part if "text" in part else {"type": "text", "text": BLIND} for part in message["content"]]
         return found
 
+    def _named(self, browser) -> bool:
+        """Did the owner mention this browser, now, lately or in what he remembers of them?"""
+        said = [str(m["content"]) for m in self._messages if m["role"] == "user" and not m.get("note") and not m.get("screen")][-6:]
+        return str(browser).casefold() in " ".join([*said, self._about() or ""]).casefold()
+
     def _nudge(self, text: str) -> None:
         self._messages.append({"role": "user", "content": text, "note": True})
 
     def run(self, text: str, tell=None, on_tool=lambda name: None, view: View | None = None) -> str:
         """One owner turn. With tell, the answer also goes out sentence by sentence while it is written."""
         self._forget_views()
-        start, acted = len(self._messages), False
+        start, acted, self._asked = len(self._messages), False, text
         self._messages.append({"role": "user", "content": text} if view is None else {"role": "user", "view": True, "content": [
             {"type": "text", "text": view.text}, *map(_picture, view.pictures), {"type": "text", "text": text}]})
         able = [name for name in ("pc_look", "pc_open", "pc_click", "pc_type", "eyes_screen", "eyes_camera") if name in self.toolbox.tools]
@@ -277,7 +291,7 @@ class LocalBrain:
             except Excuse as err:
                 corrected += 1
                 start -= before - len(self._messages)
-                self._nudge(excuses.TOOLS.format(said=str(err)[:200], tools=", ".join(able)))
+                self._nudge(err.note.format(said=str(err)[:200], tools=", ".join(able)))
                 continue
             start -= before - len(self._messages)  # old messages may have been forgotten to make room
             if not finished and not message["content"] and not acted:
@@ -300,7 +314,10 @@ class LocalBrain:
                 self._activity(f"Using {name.replace('_', ' ')} (local)")
                 on_tool(name)
                 try:
-                    result = self.toolbox.run(name, json.loads(call["function"]["arguments"] or "{}"))
+                    args = json.loads(call["function"]["arguments"] or "{}")
+                    if name == "pc_open" and isinstance(args, dict) and args.get("browser") and not self._named(args["browser"]):
+                        del args["browser"]  # it likes to pick one by itself; the owner's own browser is a better guess
+                    result = self.toolbox.run(name, args)
                 except ValueError:
                     result = self.toolbox.run(name, None)  # says what is wrong with it
                     call["function"]["arguments"] = "{}"  # or the model's own server trips over it next time

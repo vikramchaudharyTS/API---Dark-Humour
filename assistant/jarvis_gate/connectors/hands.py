@@ -418,6 +418,8 @@ class Hands:
             return there
         if there := self._already(what, browser):
             return there
+        # Windows' own idea of the usual browser is often wrong. The one that is open is the one the owner uses.
+        used_now = browser or next((PROGRAMS[w.program] for w in self._desk.windows() if w.program in PROGRAMS), "")
         before = {w.handle: w.title for w in self._desk.windows()}
         if ADDRESS.fullmatch(what):
             url = what if "://" in what else f"https://{what}"
@@ -431,7 +433,7 @@ class Hands:
                     raise
                 url = self._site(what)
         if url:
-            used = self._desk.browse(url, browser)
+            used = self._desk.browse(url, used_now)
             note = f"Opened {url}" + (f" in {used}." if used else ".")
         began = time.monotonic()
         while time.monotonic() - began < 12:  # until something new is in front

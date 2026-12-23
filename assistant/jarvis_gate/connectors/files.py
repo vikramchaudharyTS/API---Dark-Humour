@@ -16,6 +16,7 @@ class Files:
 
     def list(self, path: str) -> list[str]:
         found = sorted(((e.stat(follow_symlinks=False), e) for e in os.scandir(path)), key=lambda pair: -pair[0].st_mtime)
+        found = [(s, e) for s, e in found if not getattr(s, "st_file_attributes", 0) & 0x6 and not e.name.endswith((".crdownload", ".part"))]  # hidden files, and downloads that aren't finished
         size = lambda n: f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, round(n / 1e3))} KB"
         lines = [f"{e.name}{'/' if e.is_dir() else ''}  ({time.strftime('%Y-%m-%d %H:%M', time.localtime(s.st_mtime))}{'' if e.is_dir() else ', ' + size(s.st_size)})" for s, e in found[:1000]]
         return [f"{len(found)} in {path}, the newest first:", *lines]

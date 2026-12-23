@@ -83,6 +83,25 @@ def powershell(command: str) -> list[str]:
     return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()]
 
 
+def _start_menu() -> list[dict]:
+    """The same as Get-StartApps in PowerShell, but without waiting for PowerShell."""
+    if not WINDOWS:
+        return []
+    try:
+        import comtypes.client
+
+        comtypes.CoInitialize()
+        try:
+            items = comtypes.client.CreateObject("Shell.Application", dynamic=True).NameSpace("shell:AppsFolder").Items()
+            return [{"Name": item.Name, "AppID": item.Path} for item in (items.Item(n) for n in range(items.Count))]
+        finally:
+            items = None
+            comtypes.CoUninitialize()
+    except Exception as err:
+        print(f"start menu: {type(err).__name__}: {err}")
+        return []
+
+
 def pick_app(name: str, apps: list[dict]) -> dict:
     """The installed app the owner means: the exact name, else the only one that starts with or contains it."""
     wanted = name.casefold().strip()
@@ -138,7 +157,7 @@ class Computer:
             except (OSError, ValueError):
                 pass
         if fresh or not self._apps:
-            found = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
+            found = _start_menu() or json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
             self._apps = found if isinstance(found, list) else [found]
             try:
                 kept.write_text(json.dumps(self._apps), encoding="utf-8")
