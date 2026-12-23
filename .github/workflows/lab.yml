@@ -1,0 +1,16 @@
+name: Lab
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["assistant/tests/windows/lab.py", ".github/workflows/lab.yml"]
+permissions: {contents: read}
+jobs:
+  lab:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - run: pip install -q onnx-asr[hub] onnxruntime ddgs numpy
+      - run: python -X utf8 assistant/tests/windows/lab.py
