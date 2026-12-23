@@ -8,10 +8,12 @@ button under the mouse, not by what the AI says about it.
 
 from __future__ import annotations
 
+import os
 import re
 import socket
 import time
 from datetime import datetime
+from pathlib import Path
 
 from ..eyes import _gist, differs, jpeg
 from .desk import BROWSERS, Folder, Thing, Window
@@ -32,6 +34,10 @@ MONEY = re.compile(r"\b(?:check ?out|payments?|pay\.|billing|net ?banking|paypal
 MESSAGE = re.compile(r"\b(?:message|reply|comment|post|tweet|whats happening|mail|chat|say something|send)\b", re.IGNORECASE)
 COMMANDS = {"cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "openconsole", "conhost", "wsl", "bash", "mintty", "regedit", "putty", "taskschd", "mmc"}
 COMMAND = re.compile(r"\b(?:powershell|pwsh|cmd(?:\.exe)?(?: |$)|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|msiexec|javascript:|reg (?:add|delete))", re.IGNORECASE)
+# Files that only show or play something. Opening anything else may run it, so that asks.
+QUIET = {".pdf", ".txt", ".md", ".csv", ".log", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".heic", ".avif", ".tif", ".tiff",
+         ".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".psd", ".aep", ".prproj", ".zip"}
+A_FILE = re.compile(rf"(?:[a-z]:[\\/]|[~.]?[\\/]).*|[^/:]+(?:{'|'.join(re.escape(e) for e in QUIET - {'.md', '.mov', '.zip'})})", re.IGNORECASE)  # those three are also endings of websites
 BIN = re.compile(r"\b(?:recycle bin|bin|trash|rubbish|garbage)\b", re.IGNORECASE)
 ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)+[a-z]{2,24}(?::\d+)?(?:[/?#]\S*)?|https?://\S+", re.IGNORECASE)
 PLACE = re.compile(r"\W*(\d{1,4})\s*[,;/ ]\s*(\d{1,4})\W*")
@@ -316,6 +322,13 @@ class Hands:
             why = SAYS + "this deletes something."
         return {"start": self._pin_down(first), "end": self._pin_down(second)}, why
 
+    def prepare_file(self, path: str) -> tuple[dict, str]:
+        if os.path.isdir(path):
+            raise ValueError("that's a folder; pc_folder shows it")
+        if not os.path.isfile(path):
+            raise ValueError(f"there is no {path}; files_list shows what there is")
+        return {"path": path}, "" if Path(path).suffix.casefold() in QUIET else SAYS + "opening this kind of file can run something on your PC."
+
     @staticmethod
     def _names(keys: str) -> list[str]:
         keys = keys.strip().casefold()
@@ -426,6 +439,8 @@ class Hands:
     # --- opening an app or a page ------------------------------------------------------------------------
     def open(self, what: str, browser: str = "") -> dict:
         what = what.strip()
+        if A_FILE.fullmatch(what):
+            raise ValueError("that's a file; pc_file opens it. files_list shows where it is")
         if there := self._running(what) if not browser and not ADDRESS.fullmatch(what) else None:
             return there
         if there := self._already(what, browser):
@@ -447,13 +462,23 @@ class Hands:
         if url:
             used = self._desk.browse(url, used_now)
             note = f"Opened {url}" + (f" in {used}." if used else ".")
+        self._something_new(before)
+        return self._after(note + " Check below what's there, for example whether the owner is already signed in.", 9 if url else 5, 0.9 if url else 0.5)
+
+    def _something_new(self, before: dict[int, str]) -> None:
+        """Wait until a new window or page is in front."""
         began = time.monotonic()
-        while time.monotonic() - began < 12:  # until something new is in front
+        while time.monotonic() - began < 12:
             windows = self._desk.windows()
             if windows and before.get(windows[0].handle) != windows[0].title:
                 break
             time.sleep(0.2)
-        return self._after(note + " Check below what's there, for example whether the owner is already signed in.", 9 if url else 5, 0.9 if url else 0.5)
+
+    def file(self, path: str) -> dict:
+        before = {w.handle: w.title for w in self._desk.windows()}
+        self._desk.start(path)
+        self._something_new(before)
+        return self._after(f"Opened {Path(path).name}. Check below that it's there.", 5, 0.5)
 
     def _running(self, what: str) -> dict | None:
         """The window of that app, if it is open."""

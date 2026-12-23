@@ -5,9 +5,14 @@ from __future__ import annotations
 import os
 import shutil
 import time
+import zipfile
 from pathlib import Path
 
+from . import documents
+
 MAX_READ = 400_000
+PICTURES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".ico"}
+PLAYS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac"}
 
 
 class Files:
@@ -21,28 +26,58 @@ class Files:
         lines = [f"{e.name}{'/' if e.is_dir() else ''}  ({time.strftime('%Y-%m-%d %H:%M', time.localtime(s.st_mtime))}{'' if e.is_dir() else ', ' + size(s.st_size)})" for s, e in found[:1000]]
         return [f"{len(found)} in {path}, the newest first:", *lines]
 
-    def read(self, path: str) -> str:
-        if os.path.getsize(path) > MAX_READ:
-            raise ValueError(f"file is larger than {MAX_READ:,} bytes")
-        return Path(path).read_text(encoding="utf-8", errors="replace")
+    def read(self, path: str) -> str | dict:
+        """What is in it, whatever kind of file it is: the words of a document, or the picture itself."""
+        kind = Path(path).suffix.casefold()
+        if os.path.isdir(path):
+            raise ValueError("that's a folder; files_list shows what's in it")
+        if kind in PICTURES:
+            return self.image(path)
+        if kind in PLAYS:
+            raise ValueError("that's a video or sound: video_probe and video_transcribe tell what's in it, pc_file plays it for the owner")
+        if kind in documents.DOCUMENTS:
+            if os.path.getsize(path) > 100_000_000:
+                raise ValueError("this file is too big to read")
+            if text := documents.words(path):
+                return text
+            if kind == ".pdf" and (scan := documents.scan(path)):
+                return self._show(scan, f"{Path(path).name} is a scan. This is its first page.")
+            raise ValueError("there are no words in it that can be read; open it with pc_file and look at the screen")
+        if kind == ".zip":
+            with zipfile.ZipFile(path) as file:
+                return "In this zip file:\n" + "\n".join(file.namelist()[:500])
+        with open(path, "rb") as file:
+            start = file.read(MAX_READ + 1)
+        if start[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            return start[:MAX_READ].decode("utf-16", errors="replace")
+        if b"\0" in start[:8000]:
+            raise ValueError(f"this {kind[1:].upper() or 'file'} isn't text, so there is nothing to read in it; pc_file opens it on the screen")
+        return start[:MAX_READ].decode("utf-8-sig", errors="replace") + ("\n… the rest is left out" if len(start) > MAX_READ else "")
 
     def image(self, path: str) -> dict:
         """Load an image file (a screenshot, a photo) so the model can actually see it. Big ones are
         shrunk to a size the model reads well; it comes back in the same shape as a screenshot."""
-        import base64
-        import io
-
         from PIL import Image
         if os.path.getsize(path) > 40_000_000:
             raise ValueError("image file is too big")
-        with Image.open(path) as opened:
-            picture = opened.convert("RGB")
+        try:
+            with Image.open(path) as opened:
+                return self._show(opened, Path(path).name)
+        except (OSError, SyntaxError, Image.DecompressionBombError):
+            raise ValueError("this picture can't be read; pc_file opens it on the screen") from None
+
+    @staticmethod
+    def _show(opened, note: str) -> dict:
+        import base64
+        import io
+
+        picture = opened.convert("RGB")
         longest = max(picture.size)
         if longest > 1366:  # keep it clear enough to read, small enough not to fill the model's memory
             picture = picture.resize((round(picture.width * 1366 / longest), round(picture.height * 1366 / longest)))
         buffer = io.BytesIO()
         picture.save(buffer, "JPEG", quality=80)
-        return {"image": base64.b64encode(buffer.getvalue()).decode(), "media_type": "image/jpeg", "note": Path(path).name}
+        return {"image": base64.b64encode(buffer.getvalue()).decode(), "media_type": "image/jpeg", "note": note}
 
     def write(self, path: str, text: str) -> str:
         target = Path(path)

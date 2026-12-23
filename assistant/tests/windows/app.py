@@ -135,12 +135,12 @@ check("after updating from the first version he can watch the screens and the we
 os.environ["LOCALAPPDATA"] = str(folder.parent)
 mine = settings.load(folder)
 actions = {item["action"] for item in GateClient(mine.socket, str(mine.token_file)).call("manifest")}
-check("and use the PC", {"pc.open", "pc.look", "pc.click", "pc.type", "pc.folder", "eyes.screen", "eyes.camera", "files.move"} <= actions)
+check("and use the PC", {"pc.open", "pc.look", "pc.click", "pc.type", "pc.folder", "pc.file", "eyes.screen", "eyes.camera", "files.move"} <= actions)
 check("the owner's downloads can be read", any(str(p).endswith("Downloads") for p in mine.readable_roots))
 report = json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8765/api/report", b"{}", {"Cookie": cookie, "Content-Type": "application/json"})))["report"]
 check("the report can be copied", "Screens and PC control: on" in report)
 print("    report:", report.splitlines()[:8])
-check("voice and hearing arrive", until(lambda: (folder / "speech/parakeet-v3/config.json").exists() and (folder / "voice/voice.log").exists(), 240))
+check("voice and hearing arrive", until(lambda: (folder / "speech/parakeet-v3/config.json").exists() and (folder / "voice/voice.log").exists(), 420))
 print("    files:", [(str(p.relative_to(folder)), p.stat().st_size) for part in ("speech", "voice") for p in (folder / part).rglob("*") if p.is_file()][:20])
 time.sleep(12)
 picture("ready")

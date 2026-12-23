@@ -288,6 +288,41 @@ def test_he_uses_the_browser_that_is_open_not_one_he_made_up(jarvis, desk):
     assert desk.did[-1] == ("browse", "https://netflix.com", "chrome")
 
 
+@pytest.fixture
+def downloads(monkeypatch, tmp_path, gate, desk):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    folder = tmp_path / "home/Downloads"
+    folder.mkdir(parents=True, exist_ok=True)
+    gate.config.readable_roots.append(folder)
+    desk.start = lambda path: desk.did.append(("start", path.replace("\\", "/").rpartition("/")[2]))
+    for name in ("invoice march.pdf", "setup.exe", "run me.bat", "invoice.pdf.exe", "macro.docm", "link.lnk"):
+        (folder / name).write_text("x")
+    return folder
+
+
+def test_he_opens_a_file_on_the_screen(gate, allowed, desk, downloads):
+    outcome = allowed("pc.file", path="~/Downloads/invoice march")
+    assert outcome["status"] == "done" and desk.did[-1] == ("start", "invoice march.pdf") and "Opened invoice march.pdf" in outcome["output"]["note"]
+    assert "there is no" in str(allowed("pc.file", path="~/Downloads/zebra.pdf"))
+    assert allowed("pc.file", path="~/.ssh/id.pdf")["status"] == "denied"
+    assert allowed("pc.file", path="~/elsewhere.pdf")["status"] in ("pending", "failed")
+
+
+@pytest.mark.parametrize("name", ["setup.exe", "run me.bat", "invoice.pdf.exe", "macro.docm", "link.lnk"])
+def test_a_file_that_can_run_something_asks_every_time(gate, allowed, desk, downloads, name):
+    for _ in range(2):
+        outcome = allowed("pc.file", path=f"~/Downloads/{name}")
+        assert outcome["status"] == "pending" and not desk.did
+        gate.decide(outcome["id"], False, "dashboard")
+
+
+@pytest.mark.parametrize("what,file", [("invoice.pdf", True), ("C:\\Users\\me\\a b.exe", True), ("~/Downloads/x", True), ("tv_export_7505f.png", True), ("netflix.com", False), ("https://a.com/x.pdf", False), ("Slack", False), ("primevideo.mov", False)])
+def test_a_file_name_isnt_a_website(what, file):
+    from jarvis_gate.connectors.hands import A_FILE
+    assert bool(A_FILE.fullmatch(what)) is file
+
+
 def test_he_really_searches_before_he_answers(jarvis, gate):
     gate.handlers["web.search"] = lambda query, **more: {"results": [{"title": "Python 3.14.2 is out"}]}
     service, server, say = jarvis([{"content": "The newest Python is 3.12. I found that in recent search results."}, call("web_search", query="newest Python version"), {"content": "It's Python 3.14.2."}])

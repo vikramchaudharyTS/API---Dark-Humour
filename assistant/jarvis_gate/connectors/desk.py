@@ -487,6 +487,11 @@ class Desk:
 
     # --- opening ------------------------------------------------------------------------------------
     @staticmethod
+    def start(path: str) -> None:
+        """Open a file the way a double-click does."""
+        os.startfile(path)
+
+    @staticmethod
     def browse(url: str, browser: str = "") -> str:
         """Open an address, in the browser the owner named. Returns the browser's name, "" for the usual one."""
         import winreg

@@ -133,7 +133,7 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
                                          "items": obj(start=SECONDS, end=SECONDS, title=SHORT)})),
     # --- Files --------------------------------------------------------------------
     "files.list": Rule(A, "List a folder, the newest first, with when each file last changed. The owner's folders are ~/Downloads, ~/Desktop, ~/Documents, ~/Pictures and ~/Videos.", obj(path=PATH), private=True),
-    "files.read": Rule(A, "Read a text file.", obj(path=PATH), private=True, untrusted=True),
+    "files.read": Rule(A, "Read a file: text, PDF, Word, Excel, PowerPoint, or a picture.", obj(path=PATH), private=True, untrusted=True),
     "files.image": Rule(A, "Look at an image file, like a screenshot or a photo, so you can see what's in it.", obj(path=PATH), private=True, untrusted=True),
     "files.write": Rule(A, "Write a text file. Automatic inside the workspace, asks elsewhere.",
                         obj(path=PATH, text={"type": "string", "maxLength": 500_000})),
@@ -171,6 +171,7 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
                      obj(["title"], title=SHORT, do={"type": "string", "enum": ["front", "close", "minimize", "maximize", "main screen", "second screen"]})),
     "pc.folder": _pc("Show a folder in File Explorer and list it exactly in the order the owner sees it, with dates and what they selected. path: leave it out for the folder that is open now, or a name like Downloads. "
                      "sort: only to sort it for them.", obj([], path=PATH, sort={"type": "string", "enum": ["newest", "oldest", "name", "largest", "smallest", "type"]})),
+    "pc.file": _pc("Open a file on the owner's screen, in the app it usually opens in: a document, picture, PDF, song or video. path: as files_list or pc_folder gives it.", obj(path=PATH)),
     "pc.wait": _pc("Wait while something loads, then look again.", obj([], seconds={"type": "integer", "minimum": 1, "maximum": 30})),
     # --- Screen: same names and inputs as Claude's computer toolset ------------------
     "screen.screenshot": _screen(obj()),

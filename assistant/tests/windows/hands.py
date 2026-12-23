@@ -192,6 +192,17 @@ try:
     seen = step("Downloads by its name", lambda: hands.folder("Downloads"))
     check("Downloads opened", "Downloads in File Explorer" in seen)
 
+    print("== opening files")
+    from jarvis_gate.connectors.files import Files
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from fakes import pdf
+    (mine / "invoice march.pdf").write_bytes(pdf("Total 1,250 rupees"))
+    (mine / "to do.txt").write_text("buy a second screen", encoding="utf-8")
+    check("a PDF is read", "1,250 rupees" in Files(None).read(str(mine / "invoice march.pdf")))
+    for name in ("invoice march.pdf", "to do.txt"):
+        step(f"open {name}", lambda: hands.file(str(mine / name)))
+        check(f"{name} is on the screen", any(name.split(".")[0] in w.title for w in desk.windows()))
+
     print("== Live eyes and the orb")
     eyes, user = Eyes(), ctypes.windll.user32
     orb = Corner(lambda: eyes.source)

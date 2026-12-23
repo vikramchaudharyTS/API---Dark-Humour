@@ -85,7 +85,7 @@ def similar(path: Path) -> Path:
 def raw_paths(action: str, args: dict) -> list[str]:
     if action == "files.move":
         return [move[end] for move in args["moves"] for end in ("from", "to")]
-    if action.startswith("files."):
+    if action.startswith("files.") or action == "pc.file":
         return [args["path"]]
     if action.startswith("video."):
         return [args["file"]]
@@ -104,9 +104,9 @@ def absolutise(action: str, args: dict, config) -> dict:
     the owner reads in the approval is exactly what will be used."""
     if action == "files.move":
         return {"moves": [{end: str(resolve(move[end], config)) for end in ("from", "to")} for move in args["moves"]]}
-    if action.startswith("files."):
+    if action.startswith("files.") or action == "pc.file":
         path = resolve(args["path"], config)
-        return {**args, "path": str(similar(path) if action in ("files.read", "files.image") and not path.exists() else path)}
+        return {**args, "path": str(similar(path) if action in ("files.read", "files.image", "pc.file") and not path.exists() else path)}
     if action.startswith("video."):
         path = resolve(args["file"], config)
         return {**args, "file": str(path if path.exists() else similar(path))}
