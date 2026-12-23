@@ -38,14 +38,17 @@ jobs:
       - run: python -X utf8 -u tests/windows/hands.py
   agent-windows:   # the real model with real hands
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: {tasks: [netflix, slack download, talk]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.13"}
       - run: pip install -q -r deploy/windows/requirements.in
       - run: python -X utf8 -m jarvis_windows.model bin
-      - run: python -X utf8 -u tests/windows/agent.py qwen3.5-4b
+      - run: python -X utf8 -u tests/windows/agent.py qwen3.5-4b ${{ matrix.tasks }}
   live-windows:
     runs-on: windows-latest
     timeout-minutes: 25

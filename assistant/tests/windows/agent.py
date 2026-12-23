@@ -26,6 +26,7 @@ from jarvis_gate.rpc import Rpc  # noqa: E402
 from jarvis_windows.model import Model, Step  # noqa: E402
 
 PIN, MODEL = "correct horse", sys.argv[1] if len(sys.argv) > 1 else "qwen3.5-4b"
+TASKS = sys.argv[2:] or ["netflix", "slack", "download", "talk"]
 failures, visited = [], []
 STYLE = "<style>body{background:#141414;color:#fff;font:20px sans-serif;margin:36px}a,button,input{font-size:20px;margin:10px;padding:16px;display:inline-block;color:#fff;background:#333;border:0}</style>"
 SHOWS = "".join(f"<a href='/title/{n}'>{name}</a>" for n, name in enumerate(("Dark", "The Crown", "Narcos", "Suits", "Lupin", "Ozark", "Black Mirror"), 50))
@@ -138,23 +139,28 @@ def say(text):
 try:
     service.local.warm_up()
     print(f"  read his instructions in {time.time() - clock[0]:.0f} s", flush=True)
-    answer = say("Open Netflix in Chrome for me. My profile is unofficial Vikram. Then resume my Friends episode where I was.")
-    check("the right profile", any("p=vikram" in v for v in visited))
-    check("Friends plays", any(v.endswith("/watch/friends") for v in visited))
-    check("no excuses", not re.search(r"can't|cannot|log in|need to", answer.replace("’", "'")))
-    tabs = lambda: [t.words for w in desk.windows() if w.program == "chrome" for t in desk.tabs(w)]
-    say("Open Slack.")
-    chosen = [t.words for w in desk.windows() if w.program == "chrome" for t in desk.tabs(w) if t.note == "selected"]
-    print("  tabs:", tabs(), "in front:", chosen)
-    check("he went to the Slack that was open", sum("slack" in t.casefold() for t in tabs()) == 1 and any("Slack" in t for t in chosen))
-    answer = say("What's the latest thing I downloaded? Have a look at it.")
-    check("he found and read the newest download", "21,540" in answer or "21540" in answer or "nas" in answer.casefold())
-    answer = say("What day is it today?")
-    check("he knows the day", time.strftime("%A").casefold() in answer.casefold())
-    answer = say("Tell me an interesting story about how the pyramids were built.")
-    check("a real answer, not one line", len(answer.split()) > 70)
+    if "netflix" in TASKS:
+        answer = say("Open Netflix in Chrome for me. My profile is unofficial Vikram. Then resume my Friends episode where I was.")
+        check("the right profile", any("p=vikram" in v for v in visited))
+        check("Friends plays", any(v.endswith("/watch/friends") for v in visited))
+        check("no excuses", not re.search(r"can't|cannot|log in|need to", answer.replace("’", "'")))
+    if "slack" in TASKS:
+        tabs = lambda: [t.words for w in desk.windows() if w.program == "chrome" for t in desk.tabs(w)]
+        say("Open Slack.")
+        chosen = [t.words for w in desk.windows() if w.program == "chrome" for t in desk.tabs(w) if t.note == "selected"]
+        print("  tabs:", tabs(), "in front:", chosen)
+        check("he went to the Slack that was open", sum("slack" in t.casefold() for t in tabs()) == 1 and any("Slack" in t for t in chosen))
+    if "download" in TASKS:
+        answer = say("What's the latest thing I downloaded? Have a look at it.")
+        check("he found and read the newest download", "21,540" in answer or "21540" in answer or "nas" in answer.casefold())
+    if "talk" in TASKS:
+        answer = say("What day is it today?")
+        check("he knows the day", time.strftime("%A").casefold() in answer.casefold())
+        answer = say("Could you tell me some interesting facts about Red Bull?")
+        check("he looked it up", any(row["action"] == "web.search" for row in gate.store.query("SELECT action FROM runs")))
+        check("a real answer, not one line", len(answer.split()) > 60)
     print("  he asked for:", asked)
-    check("one PIN for all of it", asked == asked[:1])
+    check("at most one PIN", len(asked) <= 1)
 finally:
     log = (cfg.data_dir / "model" / "brain-engine.log")
     if log.exists():
