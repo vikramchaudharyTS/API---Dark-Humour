@@ -5,8 +5,8 @@ Two separate programs:
 | | Gate (`jarvis_gate`) | Brain (`jarvis_brain`) |
 |---|---|---|
 | Job | Holds your logins, does every action, asks you | Thinks, plans, talks |
-| Runs as | You | Its own restricted user, `_jarvis` |
-| Can change the rules | No, the code belongs to root | No |
+| Runs as | You | A restricted account: `LOCAL SERVICE` on Windows, `_jarvis` on a Mac |
+| Can change the rules | No, the code belongs to the administrator | No |
 
 The brain can only send requests to the gate. There is no "approve" command on that connection.
 
@@ -26,9 +26,42 @@ The brain can only send requests to the gate. There is no "approve" command on t
 It also takes messages by voice, by dashboard and through your own Telegram bot, remembers facts, watches Telegram and runs daily tasks.
 The complete rule list is `jarvis_gate/policy.py`. Anything not on it is refused.
 
-## Try it in 10 minutes (pretend accounts)
+## Windows: install it and say "Hey Jarvis"
 
-macOS: `brew install python@3.13 ffmpeg-full`. Then, in this folder:
+1. Run `JarvisSetup.exe`. To get it, open the newest green *Jarvis* run under this repository's **Actions** tab and download *JarvisSetup* under Artifacts, or build it with `deploy/windows/build.sh`.
+   Windows warns about an unknown publisher, because the file isn't signed. Choose *More info*, then *Run anyway*.
+2. Choose a PIN in the window that opens.
+3. Wait for the downloads. The window shows the progress: speech recognition (about 500 MB), Ollama, and a language model that fits your graphics card.
+4. Say **"Hey Jarvis"**, wait for the two notes or just keep talking: *"Hey Jarvis, what's in my Videos folder?"*
+
+It starts with Windows and sits near the clock (maybe behind the ^ arrow). Click the icon to open it; right-click for *Talk now*, microphone off, and *Stop everything*.
+
+| Say | What happens |
+|---|---|
+| "Hey Jarvis" + anything | It does it, or asks for your PIN on screen if it's important |
+| "Hey Jarvis, never mind" | It stops talking or forgets the question |
+| "Hey Jarvis, stop everything" | Everything is refused until you type your PIN |
+
+Good to know:
+- **A sleeping laptop can't hear you.** While plugged in, Jarvis stops it from falling asleep by itself, but closing the lid still does. Change that under *Control Panel > Power Options > Choose what closing the lid does*.
+- **Anyone in the room can talk to it**, also while the PC is locked. They can't approve anything, but they could have it read something out. Set `when_locked = false` to prevent that.
+- **Games:** the language model uses the graphics card's memory while it answers and for five minutes after. Listening itself uses only a little of the processor.
+- Until it hears "Hey Jarvis", sound stays in memory for about a second and is then gone. Nothing is recorded or sent anywhere.
+- For video work, also run `winget install Gyan.FFmpeg`.
+
+| Settings | File |
+|---|---|
+| Accounts, folders, voice, screen control | `%LOCALAPPDATA%\JarvisGate\gate.toml` (quit and reopen Jarvis afterwards) |
+| Model, personality, daily tasks, Claude or local | `C:\ProgramData\Jarvis\brain\brain.toml` (picked up by itself) |
+
+Too slow? Set `local_model = "qwen3.5:4b"`. To use Claude for the hard thinking, set `mode = "hybrid"` and put `ANTHROPIC_API_KEY=...` in `brain.env` next to `brain.toml`.
+Where this page says `python -m ...`, use `& "C:\Program Files\Jarvis\python\python.exe" -I -X utf8 -m ...` in PowerShell. The lock is on from the start, so you can skip "Switch on the real lock".
+
+**Is it safe because it's local?** Local means *private*: what you say and your files don't leave the PC. It doesn't by itself mean *safe*, because a local model can also misunderstand you or be tricked by a text it reads. That's what the lock is for.
+
+## Mac: try it in 10 minutes (pretend accounts)
+
+`brew install python@3.13 ffmpeg-full`. Then, in this folder:
 
 ```bash
 python3.13 -m venv .venv && source .venv/bin/activate
@@ -62,7 +95,7 @@ Screen control needs Claude, so it isn't available in `local` mode.
 
 ## Connect your real accounts
 
-Settings are in `~/Library/Application Support/JarvisGate/gate.toml`. Restart the gate without `--demo` afterwards.
+On a Mac, settings are in `~/Library/Application Support/JarvisGate/gate.toml`; for Windows see above. Restart the gate without `--demo` afterwards.
 
 **Phone remote.** Message @BotFather, `/newbot`, put the token under `[bot]`. Set `owner_id` to your Telegram id (the next step prints it). Send your bot `/start`.
 
@@ -77,11 +110,11 @@ save it as `client_secret.json` next to `gate.toml`, set `enabled = true`, run `
 
 **Screen.** `[screen] enabled = true`, then allow Python under System Settings > Privacy & Security > Accessibility and Screen Recording. Throw the mouse into a corner to abort.
 
-**Android.** `brew install android-platform-tools`, turn on USB debugging, `[phone] enabled = true`.
+**Android.** `brew install android-platform-tools` (Windows: `winget install Google.PlatformTools`), turn on USB debugging, `[phone] enabled = true`.
 
-**Voice.** `pip install -r requirements-voice.txt`, then `python -m jarvis_voice`. It can't approve anything by voice.
+**Voice on a Mac.** `pip install -r requirements-voice.txt && pip install --no-deps openwakeword==0.4.0`, then `python -m jarvis_voice`. Say "Hey Jarvis". It can't approve anything by voice.
 
-## Switch on the real lock
+## Switch on the real lock (Mac)
 
 Until now Jarvis ran as *your* user (`mode = "dev"`), so nothing technical stops it from changing the gate. The dashboard shows a red warning. For the real thing:
 
@@ -99,14 +132,21 @@ see its approval bot, or read your keys. One-tap approval turns itself off when 
 
 It doesn't:
 - **A yes is a yes.** An approved command, script or screen session can do whatever you can do. Read before approving, and don't approve what you don't understand.
+- **On Windows, an approved command can also read the gate's settings.** On a Mac a sandbox prevents that; Windows has no simple equivalent.
 - **Screen control is the riskiest switch.** During it, Jarvis can press anything on screen, including in apps where you're logged in. Keep it short.
 - **Don't save the PIN in a browser.** Autofill would fill it in for Jarvis too.
 - **Messages can try to trick it.** Treat a strange request as a warning sign, even if Jarvis explains it nicely.
 
 `Stop everything` in the dashboard or `/stop` to the bot refuses all requests and removes all standing permissions. Resuming needs the PIN.
 
+## Licences
+
+The "Hey Jarvis" model comes from [openWakeWord](https://github.com/dscripka/openWakeWord) under CC BY-NC-SA 4.0: fine for yourself, not for a product you sell.
+
 ## Tests
 
 ```bash
 pip install pytest && python -m pytest tests
 ```
+
+On every push, GitHub also builds the installer, installs it on a real Windows machine, attacks the lock from the AI's account, and has a spoken conversation with it (`tests/windows/`).
