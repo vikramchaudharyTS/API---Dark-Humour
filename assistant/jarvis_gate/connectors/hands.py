@@ -29,11 +29,18 @@ MAX_THINGS, MAX_TEXT = 90, 6500
 # A button that starts like this does something that is hard to take back.
 _FIRST = r"(?:(?:yes|ok|okay|please|now|and|confirm|continue|agree|accept|proceed|go|to|&|,|-|–|i|ill|slide|swipe|tap|click|review)\W+)*"
 IMPORTANT = re.compile(rf"\W*{_FIRST}(?:buy|pay|purchase|order(?! (?:book|history|status|details|summary|by|again)\b)|place (?:\w+ ){{0,2}}order|book(?:$| (?:now|it|a|an|the|tickets?|seats?|ride|appointment))|"
-                       r"subscribe (?:now|for|and)|start (?:\w+ )?(?:membership|subscription|trial)|donate|tip|bid|invest|trade now|sell|(?:go )?(?:long|short)$|withdraw|deposit|transfer|top up|recharge|add money|"
+                       r"subscribe (?:now|for|and)|start (?:\w+ )?(?:membership|subscription|trial)|donate|tip|bid|invest|trade now|sell|(?:go |open )?(?:long|short)$|(?:exit|close|modify|convert|reverse|square off|cancel) (?:\w+ ){0,2}(?:positions?|trades?|orders?)$|square off|market close|flatten|execute|"
+                       r"withdraw|deposit|transfer|top up|recharge|add (?:money|funds)|cash ?out|redeem|refund|claim(?:$| (?:now|reward))|reserve(?:$| (?:now|a|the|table|room))|request (?:\w+ )?(?:ride|uber|cab|trip|payout|refund|money)|check ?out and pay|"
                        r"send|submit|post$|post (?:now|it|comment|reply|tweet|all)|publish|upload|tweet$|share (?:now|post)|go live|call$|(?:voice|video|start) call|dial|"
                        r"delete|remove|erase|wipe|format (?:disk|drive|card|usb|this|partition)|clear (?:all|data|history|browsing)|empty|discard|dont save|reset (?:pc|this pc|password|everything|all|account|settings|to factory|device|windows)|factory|uninstall|install|run as|"
                        r"deactivate|close (?:my )?account|cancel (?:my )?(?:order|subscription|membership|plan|account)|sign (?:contract|document)|authori[sz]e|grant|approve|"
+                       r"overwrite|replace all|(?:squash and |rebase and )?merge(?:$| (?:pull|branch|into))|commit (?:changes|to|and)|force push|unfriend|(?:leave|exit) (?:\w+ )?(?:group|server|channel|team|workspace|community)|"
+                       r"add (?:to (?:chrome|edge|firefox|brave|opera)|extension)|enable extension|get (?:app|in store app)|"
                        r"shut ?down|restart (?:now|pc|computer|windows|anyway|and)|turn off (?:defender|protection|firewall|security)|disable (?:defender|protection|firewall|security))\b", re.IGNORECASE)
+# Places where a small button moves real money.
+TRADING = re.compile(r"\b(?:zerodha|kite|groww|upstox|angel ?one|dhan|fyers|5paisa|binance|bybit|okx|coinbase|kraken|kucoin|bitget|delta exchange|coindcx|etoro|exness|oanda|robinhood|webull|ibkr|interactive brokers|"
+                     r"tradovate|ninjatrader|topstep|ftmo|metatrader|mt[45]|ctrader|terminal64|tws)\b", re.IGNORECASE)
+TRADES = re.compile(r"(?:place|exit|modify|execute|convert|submit|reverse|flatten|partial|close \w+)\b")
 # A page where paying is the next step: by its title, or by its address. "Bank Nifty" or "How UPI works" aren't.
 MONEY = re.compile(r"\b(?:check ?out|(?:secure |make |your )?payment$|payment (?:options|method|details|page|gateway)|place your order|complete your (?:order|purchase|payment)|net ?banking)\b", re.IGNORECASE)
 MONEY_AT = re.compile(r"(?:^|[./?=&_-])(?:check-?out|payments?|pay|billing|netbanking|paypal|razorpay|stripe|paytm|phonepe|\w*bank)(?=[./?=&_-]|$)", re.IGNORECASE)
@@ -71,7 +78,7 @@ ANSWER = re.compile(r"(?:yes(?: to all)?|ok|okay|continue|proceed|allow|next|rep
 WARNS = re.compile(r"\b(?:delete|permanently|recycle|remove|erase|format|overwrite|replace|uninstall|install|pay|purchase|restart|shut down|reset|registry|changes to (?:your|this) (?:device|computer|pc))\b", re.IGNORECASE)
 FOREIGN = re.compile(r"भुगतान|खरीद|भेज|हटा|मिटा|ऑर्डर|\b(?:kaufen|bezahlen|senden|löschen|bestellen|pagar|comprar|enviar|eliminar|borrar|acheter|payer|envoyer|supprimer|acquista|paga|invia|elimina)\b", re.IGNORECASE)
 PROGRAM_FILE = re.compile(r"\.(?:exe|msi|msix|appx|bat|cmd|ps1|vbs|vbe|wsf|hta|scr|pif|cpl|reg|jar|lnk|iso|img|docm|xlsm|pptm)\b", re.IGNORECASE)
-MORE = re.compile(r"(?:allow(?: access| once| this)?|confirm|run|run anyway|paste anyway|enable (?:content|macros)|save (?:changes|settings)|change password|(?:complete|confirm|make) (?:purchase|order|payment)|"
+MORE = re.compile(r"(?:allow(?: access| once| this)?|confirm(?: \w+){0,3}|get|run|run anyway|paste anyway|enable (?:content|macros)|save (?:changes|settings)|change password|(?:complete|confirm|make) (?:purchase|order|payment)|"
                   r"schedule send|move to (?:trash|bin|recycle bin)|(?:rs |inr )?[\d ]+ (?:pay|buy|rent)|rent(?: [\d ]+)?)", re.IGNORECASE)
 ALIAS = {"control": "ctrl", "windows": "win", "super": "win", "cmd": "win", "return": "enter", "del": "delete"}
 SAYS = "This one matters, so I ask every time: "
@@ -314,6 +321,12 @@ class Hands:
         words = _plain(thing.words) if thing and pressing else ""
         if pressing and (thing is None or not words or GOES_ON.match(words) and thing.kind in ("button", "link", "thing", "text", "menu item")) and self._paying():
             return SAYS + "this page is about paying."
+        if words and thing.kind != "field" and TRADES.match(words) and TRADING.search(f"{window.title} {window.program} {self._address(window, self._things)}") and not re.match(r"close (?:menu|dialog|window|tab|chart|panel|sidebar|popup)", words):
+            return SAYS + "this can move money in a trade."
+        if words in ("bin", "trash", "rubbish") and thing.kind == "button":
+            return SAYS + "this deletes something."
+        if words in ("save", "update", "update profile") and thing.kind == "button" and window.program in PROGRAMS and any(t.kind == "field" and t.page and t.value and not _searching(t) for t in self._things):
+            return SAYS + "this saves changes."
         if words in ("reply", "comment", "forward", "reply all", "add comment") and thing.kind != "field" and (
                 self._draft == (window.handle, _parts(window.title)) or any(t.kind == "field" and t.value and MESSAGE.search(t.words) for t in self._things)):
             return SAYS + "this sends what is typed there."

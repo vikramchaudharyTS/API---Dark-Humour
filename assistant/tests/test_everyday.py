@@ -9,12 +9,13 @@ from jarvis_gate.connectors.desk import File, Folder
 from jarvis_gate.connectors.hands import matters
 
 
-@pytest.mark.parametrize("words", "Forward|Reply|Comment|Format|Trade|Reset|Reset chart view|Subscribe|Share|Checkout|Turn on captions|Turn off|Restart|Invite|Order book|Orders|Sort by|New folder|Bank Nifty|Submissions|Paste|Copy|Undo".split("|"))
+@pytest.mark.parametrize("words", "Forward|Reply|Comment|Format|Trade|Reset|Reset chart view|Subscribe|Share|Checkout|Turn on captions|Turn off|Restart|Invite|Order book|Orders|Sort by|New folder|Bank Nifty|Submissions|Paste|Copy|Undo|Long position|Leave|Exit full screen|Close menu|Save|Merge & Center|Reserved|Claims|Get started|Executive|Follow|Like|Add to cart|Alert|Create".split("|"))
 def test_words_that_only_sound_important(words):
     assert not matters(words)
 
 
-@pytest.mark.parametrize("words", "Buy|Sell|Pay now|Pay|Place order|Subscribe now|Start free trial|Delete|Remove|Empty Recycle Bin|Send|Post|Publish|Upload|Install|Uninstall|Reset this PC|Reset password|Format disk|Restart now|Shut down|Voice call|Don't save|Discard|Transfer|Withdraw|Deactivate|Clear history".split("|"))
+@pytest.mark.parametrize("words", "Buy|Sell|Pay now|Pay|Place order|Subscribe now|Start free trial|Delete|Remove|Empty Recycle Bin|Send|Post|Publish|Upload|Install|Uninstall|Reset this PC|Reset password|Format disk|Restart now|Shut down|Voice call|Don't save|Discard|Transfer|Withdraw|Deactivate|Clear history|Close position|Close all positions|Exit position|Square off|Modify order|Open long|Convert position|Confirm ride|Request ride|Reserve|Redeem|Add funds|Checkout and pay|"
+                         "Merge pull request|Confirm merge|Squash and merge|Commit changes|Force push|Overwrite|Replace all|Leave group|Unfriend|Add to Chrome|Add extension|Get".split("|"))
 def test_words_that_are(words):
     assert matters(words)
 
@@ -104,6 +105,22 @@ def test_account_security(page, asks):
     assert asks("pc.click", target="Turn off")
     page("Captions - YouTube", thing("button", "Turn off", 1))
     assert not asks("pc.click", target="Turn off")
+
+
+def test_trading(page, asks):
+    page("Kite - Zerodha", thing("button", "Place", 1), thing("button", "Exit", 2), thing("tab", "Orders", 3), thing("button", "Close menu", 4), thing("button", "15m", 5))
+    assert asks("pc.click", target="Place") and asks("pc.click", target="Exit") and not any(asks("pc.click", target=target) for target in ("Orders", "Close menu", "15m"))
+    page("BTCUSD Chart - TradingView", thing("button", "Exit", 1), thing("button", "Indicators", 2), thing("button", "Replay", 3))
+    assert not any(asks("pc.click", target=target) for target in ("Exit", "Indicators", "Replay"))
+
+
+def test_changing_what_is_online(page, asks):
+    page("Edit profile", thing("field", "Name", 1, value="Sam"), thing("button", "Save", 2))
+    assert asks("pc.click", target="Save")
+    page("Reel - Instagram", thing("field", "Search", 1, value="cats"), thing("button", "Save", 2))
+    assert not asks("pc.click", target="Save")
+    page("Photo - Google Photos", thing("button", "Bin", 1), thing("link", "Trash", 2))
+    assert asks("pc.click", target="Bin") and not asks("pc.click", target="Trash")
 
 
 def test_moving_around(page, asks):
