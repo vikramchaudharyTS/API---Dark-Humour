@@ -14,7 +14,7 @@ from jarvis_gate.connectors import web as web_module
 from jarvis_gate.connectors.computer import Computer, pick_app
 from jarvis_gate.connectors.phone import Phone
 from jarvis_gate.connectors.video import Video, ass_file, caption_groups
-from jarvis_gate.connectors.web import Web, html_to_text, public_address
+from jarvis_gate.connectors.web import Web, html_to_text, public_addresses
 from jarvis_gate.connectors.youtube import upload_body, upload_preview
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -114,7 +114,7 @@ def test_shell_leaves_nothing_running(config, home):
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "10.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "0.0.0.0"])
 def test_web_cannot_reach_your_own_network(host):
     with pytest.raises(ValueError, match="private"):
-        public_address(host, 80)
+        public_addresses(host, 80)
 
 
 def test_fetch_reads_text_and_rechecks_redirects(gate, config, monkeypatch):
@@ -129,7 +129,7 @@ def test_fetch_reads_text_and_rechecks_redirects(gate, config, monkeypatch):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     web, port = Web(config, gate.store), server.server_address[1]
-    web._resolve = lambda host, p: "127.0.0.1" if host == "site.test" else web_module.public_address(host, p)
+    web._resolve = lambda host, p: ["127.0.0.2", "127.0.0.1"] if host == "site.test" else public_addresses(host, p)  # nobody answers at the first one
     page = web.fetch(f"http://site.test:{port}/")
     assert "Hello" in page and "bad()" not in page
     with pytest.raises(ValueError, match="private"):

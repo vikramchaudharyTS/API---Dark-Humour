@@ -54,18 +54,28 @@ def html_to_text(html: str) -> str:
     return re.sub(r"\s*\n\s*", "\n", text).strip()
 
 
-def public_address(host: str, port: int) -> str:
-    """Resolve once and return the address to connect to, so it can't change after the check."""
-    for *_, address in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
-        if not ipaddress.ip_address(address[0].split("%")[0]).is_global:
-            raise ValueError("that address is on a private network")
-    return address[0]
+def public_addresses(host: str, port: int) -> list[str]:
+    """Resolve once and return the addresses to connect to, so they can't change after the check. The older
+    kind (IPv4) comes first, because many homes can't reach the newer kind."""
+    found = list(dict.fromkeys(address[0] for *_, address in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)))
+    if not all(ipaddress.ip_address(address.split("%")[0]).is_global for address in found):
+        raise ValueError("that address is on a private network")
+    return sorted(found, key=lambda address: ":" in address)
 
 
 class Web:
     def __init__(self, config, store):
         self._cfg, self._store = config, store
-        self._resolve = public_address
+        self._resolve = public_addresses
+
+    def _connect(self, host: str, port: int, timeout: float) -> socket.socket:
+        *others, last = self._resolve(host, port)[:4]
+        for address in others:
+            try:
+                return socket.create_connection((address, port), timeout=min(timeout, 5))
+            except OSError:
+                pass
+        return socket.create_connection((last, port), timeout=timeout)
 
     def _get(self, url: str, headers: dict | None = None, redirects: int = 5, timeout: float = 20) -> tuple[str, str]:
         parts = urlsplit(url)
@@ -73,7 +83,7 @@ class Web:
             raise ValueError("only ordinary http(s) addresses")
         secure = parts.scheme == "https"
         port = parts.port or (443 if secure else 80)
-        sock = socket.create_connection((self._resolve(parts.hostname, port), port), timeout=timeout)
+        sock = self._connect(parts.hostname, port, timeout)
         if secure:
             sock = ssl.create_default_context().wrap_socket(sock, server_hostname=parts.hostname)
         connection = http.client.HTTPConnection(parts.hostname, port, timeout=timeout)
@@ -114,9 +124,9 @@ class Web:
                 found = self._everywhere(query, news, problems)
         if not found:
             raise RuntimeError("the search engines didn't answer. " + "; ".join(problems) if problems else "nothing was found")
-        for item in found:  # these may now be opened without asking
+        for item in filter(lambda item: item["url"], found):  # these may now be opened without asking
             self._store.run("INSERT OR REPLACE INTO urls(url,ts) VALUES(?,?)", item["url"], time.time())
-        self._read_along(query, found[:3])
+        self._read_along(query, [item for item in found[:5] if item["url"]][:3])
         return {"today": time.strftime("%A %d %B %Y"), "results": found}
 
     def _brave(self, query: str, news: bool) -> list[dict]:
@@ -161,7 +171,7 @@ class Web:
             link = item.findtext("link") or ""
             link = parse_qs(urlsplit(link).query).get("url", [link])[0] if "bing.com/news/apiclick" in link else link
             found.append(_result(item.findtext("title") or "", link, item.findtext("description") or "", item.findtext("pubDate") or ""))
-        return [item for item in found[:15] if item["url"].startswith("http")]
+        return found[:15]
 
     def _engines(self, query: str, news: bool, which: str = "auto") -> list[dict]:
         from ddgs import DDGS
@@ -208,6 +218,7 @@ SKY = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fo
 
 
 def _result(title: str, url: str, summary: str, when: str = "") -> dict:
+    url = url if url.startswith(("http://", "https://")) else ""  # some engines only give a link into themselves
     return {"title": html_to_text(title), "url": url, "summary": html_to_text(summary)[:400], **({"when": when} if when else {})}
 
 
@@ -217,15 +228,16 @@ SMALL_WORDS = set("the and for who what when where why how which was were are is
 def combine(query: str, answers: list[list[dict]], limit: int = 8) -> list[dict]:
     """One list, without doubles. What fits the question and what several sources name comes first."""
     wanted = {w for w in re.findall(r"\w{2,}", query.casefold()) if w not in SMALL_WORDS}
-    scores, items = {}, {}
+    words = [wanted & set(re.findall(r"\w{2,}", f"{item['title']} {item['summary']}".casefold())) for found in answers for item in found]
+    weight = {w: sum(w in some for some in words) for w in wanted}  # a word that most results share is what it is about
+    whole, scores, items, words = sum(weight.values()) or 1, {}, {}, iter(words)
     for found in answers:
         for place, item in enumerate(found):
-            key = re.sub(r"^https?://(www\.)?|[/#]*$", "", item["url"]).casefold()
+            key = re.sub(r"^https?://(www\.)?|[/#]*$", "", item["url"] or item["title"]).casefold()
             known = items.setdefault(key, item)
             if len(item["summary"]) > len(known["summary"]):
                 known["summary"] = item["summary"]
-            fits = len(wanted & set(re.findall(r"\w{2,}", f"{item['title']} {item['summary']}".casefold()))) / (len(wanted) or 1)
-            scores[key] = scores.get(key, 0) + 2 * fits + 1 / (place + 2)
+            scores[key] = scores.get(key, 0) + 2 * sum(weight[w] for w in next(words)) / whole + 1 / (place + 2)
     return [items[key] for key in sorted(scores, key=scores.get, reverse=True)[:limit]]
 
 

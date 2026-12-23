@@ -11,9 +11,11 @@ for q, news in Q:
     t, problems = time.time(), []
     try:
         found = web._everywhere(q, news, problems); a = time.time() - t
-        web._read_along(q, found[:3])
+        web._read_along(q, [i for i in found[:5] if i["url"]][:3])
         print(f"{q!r} news={news}: {len(found)} in {a:.1f}s, with pages {time.time()-t:.1f}s  {problems}")
-        for r in found[:4]: print("     ", r["title"][:70], "|", r["url"][:60], "|", r.get("when", ""), "|", r.get("from_the_page", r["summary"])[:110].replace("\n", " "))
+        for r in found[:2]: print("     ", r["title"][:70], "|", r["url"][:60], "|", r.get("when", ""), "|", r.get("from_the_page", r["summary"])[:110].replace("\n", " "))
         bad += not found
     except Exception as e: bad += 1; print(q, repr(e))
+for place in ("London", "Delhi, India", "Paris, Texas"):
+    w = web.weather(place); print(w["place"], w["now"])
 print("BAD", bad)
