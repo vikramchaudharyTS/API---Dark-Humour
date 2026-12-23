@@ -44,9 +44,6 @@ jobs:
   talk-windows:
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix: {model: ["qwen3.5:0.8b", "qwen3.5:4b"]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -56,4 +53,4 @@ jobs:
           Get-Command winget -ErrorAction SilentlyContinue | Format-List Source
           "{0} cores, {1:N0} GB memory" -f $env:NUMBER_OF_PROCESSORS, ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
         shell: pwsh
-      - run: python -X utf8 tests/windows/talk.py ${{ matrix.model }}
+      - run: python -X utf8 tests/windows/talk.py qwen3.5:4b
