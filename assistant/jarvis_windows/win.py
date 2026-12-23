@@ -95,13 +95,13 @@ def to_front(handle: int) -> None:
     user.keybd_event(0x12, 0, 2, 0)
 
 
-def free_space() -> tuple[int, int]:
-    """Width and height of the screen without the taskbar, in the units that windows are measured in."""
+def free_space() -> tuple[int, int, int, int]:
+    """Left, top, width and height of the screen without the taskbar, in the units that windows are measured in."""
     area = (ctypes.c_long * 4)()
     ctypes.windll.user32.SetProcessDPIAware()
     ctypes.windll.user32.SystemParametersInfoW(0x30, 0, area, 0)
     scale = ctypes.windll.user32.GetDpiForSystem() / 96
-    return int((area[2] - area[0]) / scale), int((area[3] - area[1]) / scale)
+    return tuple(int(value / scale) for value in (area[0], area[1], area[2] - area[0], area[3] - area[1]))
 
 
 def default_devices() -> tuple[str, str]:

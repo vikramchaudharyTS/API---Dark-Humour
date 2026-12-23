@@ -26,8 +26,9 @@ class Window:
 
             webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Jarvis.Desktop")
-            width, height = win.free_space()
-            self._window = webview.create_window("Jarvis", self._desktop.url(), width=min(1080, width - 20), height=min(780, height - 20), min_size=(420, min(560, height - 20)), hidden=not show, background_color=BACKGROUND)
+            left, top, free_width, free_height = win.free_space()
+            width, height = min(1080, free_width - 20), min(780, free_height - 20)
+            self._window = webview.create_window("Jarvis", self._desktop.url(), width=width, height=height, x=left + (free_width - width) // 2, y=top + (free_height - height) // 2, min_size=(420, min(560, height)), hidden=not show, background_color=BACKGROUND)
             self._window.events.closing += self._closing
             self._window.events.shown += self._colour
             self.visible = show

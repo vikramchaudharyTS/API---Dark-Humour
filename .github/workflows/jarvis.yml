@@ -36,6 +36,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.13"}
       - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a  # a virtual sound card
+      - run: |  # Windows Server lets no program use a microphone until somebody allows it
+          foreach ($root in "HKLM:", "HKCU:") { foreach ($sub in "", "\NonPackaged") {
+            $key = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$sub"
+            New-Item $key -Force -ErrorAction SilentlyContinue | Out-Null; Set-ItemProperty $key Value Allow } }
+        shell: pwsh
       - run: pip install -q -r deploy/windows/requirements.in && pip install -q --no-deps openwakeword==0.4.0
       - run: python -m jarvis_voice.pocket bin
       - run: python -X utf8 -u tests/windows/live.py

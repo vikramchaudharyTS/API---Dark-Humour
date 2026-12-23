@@ -13,6 +13,7 @@ import os
 import secrets
 import socketserver
 import threading
+import time
 from pathlib import Path
 
 from jarvis_common.system import WINDOWS
@@ -68,6 +69,7 @@ class Rpc:
         method, params = self._methods.get(message.get("method")), message.get("params", {})
         if method is None or not isinstance(params, dict):
             return {"error": "unknown method"}
+        self.gate.brain_seen = time.monotonic()
         try:
             return {"result": method(**params)}
         except TypeError as err:

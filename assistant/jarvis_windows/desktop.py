@@ -307,7 +307,7 @@ class Desktop:
             return
         if all(step.ready for step in self.steps):
             self.store.set("greeted", "2")
-            self._waiting = True
+            self._waiting, self._last_talk = True, time.monotonic()
             self.talk_now()
             if self.talk:
                 self.talk.expecting = True
@@ -316,6 +316,16 @@ class Desktop:
             self.store.set("greeted", "1")
             self.say("Hi, I'm Jarvis. This is my voice. The rest of me is still downloading, and that can take a while. I'll speak up as soon as I'm ready.")
 
+    def _notice_silence(self) -> None:
+        """The brain is a separate program. If it is gone, say so instead of thinking forever."""
+        seen = self.gate.brain_seen
+        since = time.monotonic() - max(self._last_talk, seen)
+        if self._waiting and since > (90 if seen else 30) and self.gate.unread():
+            self._waiting = False
+            if self.talk:
+                self.talk.answered()
+            self.say("My brain isn't answering. If that doesn't change, restart the PC.")
+
     def _housekeeping(self) -> None:
         quiet_since = time.monotonic()
         while True:
@@ -323,6 +333,7 @@ class Desktop:
                 self.gate.expire()
                 win.stay_awake(self.cfg.voice_keep_awake and self.cfg.voice_enabled and self.listens)
                 self._first_words()
+                self._notice_silence()
                 self._mute_if_wanted()
                 if self.mouth.speaking or self._waiting or self.talk and self.talk.awake:
                     quiet_since = time.monotonic()

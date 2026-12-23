@@ -99,6 +99,15 @@ def test_what_you_say_reaches_jarvis_and_the_answer_is_spoken(desktop):
     assert soon(lambda: desktop.said == ["Done.", "New message from Ali."])
 
 
+def test_a_missing_brain_is_noticed(desktop):
+    desktop._heard("Hello?", False)
+    desktop._notice_silence()
+    assert desktop._waiting and not desktop.said
+    desktop._last_talk -= 60
+    desktop._notice_silence()
+    assert not desktop._waiting and soon(lambda: desktop.said) and "isn't answering" in desktop.said[0]
+
+
 def test_typed_questions_are_answered_out_loud_too(desktop):
     desktop.gate.pin.set(PIN)
     cookie = enter(desktop)

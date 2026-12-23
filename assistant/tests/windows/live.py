@@ -4,10 +4,12 @@ thinking is a stand-in, so the timing says something about the conversation itse
 
 import faulthandler
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -108,14 +110,25 @@ for job in (think, watch):
     threading.Thread(target=job, daemon=True).start()
 
 
-def say(key, wait=True):
+PLAYER = """
+import sys, numpy, sounddevice
+print("ready", flush=True)
+for line in sys.stdin:
+    sound = numpy.load(line.strip())
+    sounddevice.play(sound, 48000, blocking=True)
+    print("done", flush=True)
+"""
+you = subprocess.Popen([sys.executable, "-u", "-c", PLAYER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)  # another program, like a person is
+you.stdout.readline()
+for key, sound in sounds.items():
+    np.save(work / f"{key}.npy", np.repeat(sound[:, None], 2, 1))
+
+
+def say(key):
     print(f"{stamp()} >>> {LINES[key]}", flush=True)
-    stream = sounddevice.OutputStream(samplerate=OUT, channels=2, dtype="float32")
-    stream.start()
-    if wait:
-        stream.write(np.repeat(sounds[key][:, None], 2, 1).copy(order="C"))
-        time.sleep(stream.latency)
-        stream.close()
+    you.stdin.write(f"{work / key}.npy\n")
+    you.stdin.flush()
+    you.stdout.readline()
     return time.time()
 
 
@@ -198,8 +211,11 @@ try:
     time.sleep(2)
     say("name")
     check("and on again", until(lambda: state() == "speaking", 4))
+except Exception as err:
+    failures.append(repr(err))
+    traceback.print_exc()
 finally:
     print("FAILED:" if failures else "ALL GOOD", "; ".join(failures))
     sys.stdout.flush()
-    jarvis.voice.stop()
+    you.kill()
     os._exit(len(failures))

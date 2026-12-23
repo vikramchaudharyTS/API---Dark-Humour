@@ -231,7 +231,11 @@ class Room:
                     microphone.close()
             except Exception as err:
                 print(f"microphone: {type(err).__name__}: {err}")
-                self._on_problem("I can't find a microphone")
+                try:  # when Windows forbids it, the microphone is on the list but can't be opened
+                    there = any(device["max_input_channels"] for device in sounddevice.query_devices())
+                except sounddevice.PortAudioError:
+                    there = False
+                self._on_problem(BLOCKED if there else "I can't find a microphone")
                 time.sleep(2)
             if not self.muted.is_set():
                 self._match(False)

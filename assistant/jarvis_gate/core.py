@@ -59,6 +59,7 @@ class Gate:
         self.on_pending = []  # callables that tell the owner about a new request
         self.on_say = []
         self.on_part = []  # callables that get an answer sentence by sentence, while it is still being written
+        self.brain_seen = 0.0  # when the brain last asked for something
         self.turn = 0  # goes up when the owner interrupts; answers that belong to an older turn stop
         self.last_via = ""  # where the owner last talked to Jarvis: dashboard, telegram or voice
         self._results: dict[str, dict] = {}
@@ -351,6 +352,10 @@ class Gate:
             return  # you interrupted this one; it's only kept in the conversation
         for tell in self.on_say:
             threading.Thread(target=tell, args=(text, kind, spoken), daemon=True).start()
+
+    def unread(self) -> bool:
+        """Something is waiting for the brain."""
+        return bool(self.store.query("SELECT 1 FROM inbox LIMIT 1"))
 
     def next_event(self, wait: float) -> dict | None:
         deadline = time.monotonic() + min(max(float(wait), 0), 60)
