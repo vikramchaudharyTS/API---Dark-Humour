@@ -35,6 +35,8 @@ def say(tmp_path_factory):
             pytest.skip("no speech synthesiser")
         with wave.open(str(path)) as sound:
             speech = np.frombuffer(sound.readframes(10**8), np.int16)
+        loud = np.flatnonzero(abs(speech.astype(int)) > 150)  # Windows adds a second of silence
+        speech = speech[loud[0]:loud[-1]] if len(loud) else speech
         noise = lambda seconds: np.random.default_rng(1).normal(0, 20, int(seconds * RATE)).astype(np.int16)
         whole = np.concatenate([noise(before), speech, noise(after)])
         return whole[:len(whole) // BLOCK * BLOCK].reshape(-1, BLOCK)

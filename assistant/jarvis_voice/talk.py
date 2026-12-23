@@ -178,7 +178,7 @@ class Talk:
     def _goes_on(self, number: int) -> bool:
         """You seem to be looking for a word: a little more patience than usual."""
         began = time.monotonic()
-        while self._recording is None and number == self._number and self._time - self._ended < 1.6 and time.monotonic() - began < 3:
+        while self._recording is None and number == self._number and self._time - self._ended < 2 and time.monotonic() - began < 3:
             time.sleep(0.02)
         return self._superseded(number)
 
