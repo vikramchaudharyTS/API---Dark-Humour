@@ -49,16 +49,22 @@ class Service:
         """Think, and pass the answer on sentence by sentence so it can be spoken right away."""
         if turn is None:
             return self._say(brain.run(self._stamp(text)))
-        said = []
+        said, wanted = [], True
 
         def tell(sentence: str) -> bool:
+            nonlocal wanted
             said.append(sentence) if sentence else None
-            return self.gate.call("part", text=sentence, turn=turn)
+            wanted = self.gate.call("part", text=sentence, turn=turn)
+            return wanted
 
         def on_tool(name: str) -> None:
             if not said and name.startswith(SLOW):
-                self.gate.call("part", text=random.choice(WAIT_WORDS), turn=turn)
-        self._say(brain.run(self._stamp(text), tell, on_tool), spoken=True)
+                tell(random.choice(WAIT_WORDS))
+        answer = brain.run(self._stamp(text), tell, on_tool)
+        if answer:
+            self.gate.call("say", text=answer, spoken=True, turn=turn)
+        elif wanted:  # small models sometimes finish without a word
+            self._say("Sorry, I lost my thread. Could you say that again?")
 
     @staticmethod
     def _stamp(text: str) -> str:

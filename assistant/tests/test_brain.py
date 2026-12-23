@@ -204,15 +204,21 @@ def test_it_says_so_when_something_takes_a_moment(gate, start):
     assert len(parts) == 2 and parts[1] == "Nothing new."
 
 
+def test_an_empty_answer_doesnt_leave_you_waiting(gate, start, replies):
+    start(None, ollama([{"content": ""}]), mode="local").handle({"kind": "owner_message", "text": "hm", "via": "voice", "turn": 0})
+    assert "say that again" in replies()[0]
+
+
 def test_interrupting_stops_the_answer(gate, start):
-    parts = []
+    parts, finished = [], []
+    gate.on_say.append(lambda *message: finished.append(message))
     gate.on_part.append(lambda text: (parts.append(text), gate.interrupt()))
     local = ollama([{"content": "First. Second. Third."}, {"content": "Sure."}])
     service = start(None, local, mode="local")
     service.handle({"kind": "owner_message", "text": "tell me a story", "turn": 0})
     assert parts == ["First."]
     service.handle({"kind": "owner_message", "text": "too late", "turn": 0})  # belongs to an older turn: not even asked
-    assert len(local.requests) == 1
+    assert len(local.requests) == 1 and not finished  # the new question isn't answered by the end of the old one
     service.handle({"kind": "owner_message", "text": "actually, something else", "turn": 1})
     history = [m["content"] for m in local.requests[1]["body"]["messages"][1:]]
     assert "interrupted" in history[1] and "something else" in history[2] and "too late" not in str(history)

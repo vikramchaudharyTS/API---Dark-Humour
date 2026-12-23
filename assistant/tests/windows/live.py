@@ -2,6 +2,7 @@
 into its microphone, as loud as you are. Real voice, speech recognition and echo canceller; only the
 thinking is a stand-in, so the timing says something about the conversation itself."""
 
+import faulthandler
 import os
 import sys
 import tempfile
@@ -50,12 +51,15 @@ store = Store(cfg.data_dir / "gate.db")
 Pin(store).set("correct horse")
 store.set("greeted", "2")
 jarvis = Desktop(cfg, store, SimpleNamespace(mode="cloud"))
+faulthandler.dump_traceback_later(90)  # shows where it is stuck
 jarvis.start()
-check("the voice is ready", until(lambda: jarvis.steps[0].ready, 240))
-check("speech recognition is ready", until(lambda: jarvis.steps[1].ready, 300))
+check("the voice is ready", until(lambda: jarvis.steps[0].ready, 80))
+check("speech recognition is ready", until(lambda: jarvis.steps[1].ready, 80))
 if failures:
-    print([s.problem for s in jarvis.steps])
+    print(jarvis.steps, flush=True)
+    time.sleep(15)
     os._exit(1)
+faulthandler.cancel_dump_traceback_later()
 
 LINES = {
     "name": "Hey Jarvis.", "question": "What is the capital of France?", "pause": "Send a message to", "rest": "my brother, please.", "story": "Hey Jarvis, tell me a long story about a dragon.",

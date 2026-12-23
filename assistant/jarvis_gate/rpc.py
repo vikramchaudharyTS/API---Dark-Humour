@@ -42,7 +42,7 @@ class Rpc:
             "request": lambda action, args, reason="", wait=90: gate.request(action, args, reason, wait),
             "wait": lambda id, seconds=60: gate.wait(str(id), seconds),
             "next_event": lambda wait=25: gate.next_event(wait),
-            "say": lambda text, spoken=False: gate.say(str(text)[:50_000], "reply", spoken is True),
+            "say": lambda text, spoken=False, turn=None: gate.say(str(text)[:50_000], "reply", spoken is True, turn),
             "part": lambda text, turn: gate.part(str(text)[:5_000], turn),
             "activity": lambda text: gate.say(str(text)[:300], "activity"),
         }

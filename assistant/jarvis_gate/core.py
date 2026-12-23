@@ -344,9 +344,11 @@ class Gate:
                 tell(text)
         return True
 
-    def say(self, text: str, kind: str = "reply", spoken: bool = False) -> None:
+    def say(self, text: str, kind: str = "reply", spoken: bool = False, turn: int | None = None) -> None:
         """A whole message. spoken: it already went out through part()."""
         self.store.say(text, kind)
+        if turn is not None and turn != self.turn:
+            return  # you interrupted this one; it's only kept in the conversation
         for tell in self.on_say:
             threading.Thread(target=tell, args=(text, kind, spoken), daemon=True).start()
 
