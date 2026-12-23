@@ -35,12 +35,13 @@ serial = ""                       # only needed with several devices (adb device
 whisper_model = "small"           # tiny, base, small, medium, large-v3
 
 [web]
-brave_api_key = ""                # only the local model needs this; Claude has its own search
+brave_api_key = ""                # searching works without it; with a key it uses Brave's official service
 
 [voice]
 enabled = true
-model = "small"                   # tiny, base, small, medium, large-v3: bigger understands better and is slower
-language = ""                     # "" detects it; "en", "hi"... is more reliable if you only use one
+hearing = "auto"                  # auto, parakeet (quick, European languages), whisper (nearly every language)
+language = ""                     # "" detects it; for Hindi, Arabic, Chinese... write it here: "hi", "ar", "zh"
+model = "small"                   # only for whisper: tiny, base, small, medium, large-v3
 sensitivity = 0.5                 # 0.05 to 0.95; higher hears "Hey Jarvis" sooner, but also when nobody said it
 speak = true                      # false: answers only on screen
 when_locked = true                # false: doesn't listen while the PC is locked

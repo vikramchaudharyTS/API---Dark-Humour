@@ -49,6 +49,8 @@ class Config:
     whisper_model: str = "small"
     brave_api_key: str = ""
     voice_enabled: bool = True
+    voice_name: str = ""
+    voice_hearing: str = "auto"
     voice_model: str = "small"
     voice_language: str = ""
     voice_sensitivity: float = 0.5
@@ -99,7 +101,7 @@ def load(data_dir: Path | None = None) -> Config:
         "phone": {"enabled": "phone_enabled", "serial": "phone_serial"},
         "video": {"whisper_model": "whisper_model"},
         "web": {"brave_api_key": "brave_api_key"},
-        "voice": {"enabled": "voice_enabled", "model": "voice_model", "language": "voice_language", "sensitivity": "voice_sensitivity",
+        "voice": {"enabled": "voice_enabled", "voice": "voice_name", "hearing": "voice_hearing", "model": "voice_model", "language": "voice_language", "sensitivity": "voice_sensitivity",
                   "speak": "voice_speak", "when_locked": "voice_when_locked", "keep_awake": "voice_keep_awake"},
     }
     unknown = [f"gate.{k}" for k in gate]

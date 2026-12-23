@@ -2,6 +2,9 @@
 -r ../../requirements-gate.txt
 -r ../../requirements-brain.txt
 sounddevice>=0.5
+onnx-asr>=0.13            # speech recognition
+livekit>=1.4             # echo canceller
+pywebview>=6.2           # the window
 numpy>=2
 onnxruntime>=1.20
 pystray>=0.19

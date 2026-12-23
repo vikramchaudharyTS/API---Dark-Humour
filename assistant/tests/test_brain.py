@@ -163,7 +163,7 @@ def test_schedule_runs_once_on_the_right_day(start, replies):
 
 def test_plain_words_when_the_local_model_is_missing(start, replies):
     say(start(None, None, mode="local"), "hi")
-    assert "Ollama" in replies()[0]
+    assert "still downloading" in replies()[0] and "127.0.0.1" not in replies()[0]
 
 
 def test_stop_during_a_task(gate, start, telegram):
@@ -182,6 +182,58 @@ def test_spoken_questions_get_short_answers_and_new_settings_end_the_loop(start,
     service = start(local=local, mode="local")
     service.handle({"kind": "owner_message", "text": "What time is it?", "via": "voice"})
     sent = local.requests[0]["body"]
-    assert "read aloud" in sent["messages"][-1]["content"] and sent["think"] is False
+    assert "is spoken" in sent["messages"][-1]["content"] and sent["think"] is False
     assert replies() == ["Half past nine."]
     service.forever(lambda: True)  # returns at once instead of running with old settings
+
+
+def test_an_answer_is_spoken_while_it_is_written(gate, start, replies):
+    parts = []
+    gate.on_part.append(parts.append)
+    local = ollama([{"tool_calls": [{"function": {"name": "files_list", "arguments": {"path": "."}}}]}, {"content": "It is nine. Anything else, Mr. Stark? Good night"}])
+    start(None, local, mode="local").handle({"kind": "owner_message", "text": "time?", "via": "voice", "turn": 0})
+    assert parts == ["It is nine.", "Anything else, Mr. Stark?", "Good night"] and replies() == ["It is nine. Anything else, Mr. Stark? Good night"]
+
+
+def test_it_says_so_when_something_takes_a_moment(gate, start):
+    parts = []
+    gate.on_part.append(parts.append)
+    gate.handlers["web.search"] = lambda query, news=False: {"results": []}
+    local = ollama([{"tool_calls": [{"function": {"name": "web_search", "arguments": {"query": "x"}}}]}, {"content": "Nothing new."}])
+    start(None, local, mode="local").handle({"kind": "owner_message", "text": "news?", "via": "voice", "turn": 0})
+    assert len(parts) == 2 and parts[1] == "Nothing new."
+
+
+def test_interrupting_stops_the_answer(gate, start):
+    parts = []
+    gate.on_part.append(lambda text: (parts.append(text), gate.interrupt()))
+    local = ollama([{"content": "First. Second. Third."}, {"content": "Sure."}])
+    service = start(None, local, mode="local")
+    service.handle({"kind": "owner_message", "text": "tell me a story", "turn": 0})
+    assert parts == ["First."]
+    service.handle({"kind": "owner_message", "text": "too late", "turn": 0})  # belongs to an older turn: not even asked
+    assert len(local.requests) == 1
+    service.handle({"kind": "owner_message", "text": "actually, something else", "turn": 1})
+    history = [m["content"] for m in local.requests[1]["body"]["messages"][1:]]
+    assert "interrupted" in history[1] and "something else" in history[2] and "too late" not in str(history)
+
+
+def test_long_pages_dont_fill_the_small_model(gate, start):
+    gate.handlers["web.search"] = lambda query, news=False: {"results": ["word " * 50_000]}
+    local = ollama([{"tool_calls": [{"function": {"name": "web_search", "arguments": {"query": "x"}}}]}, {"content": "ok"}])
+    say(start(None, local, mode="local", local_context=16384), "x")
+    seen = local.requests[1]["body"]["messages"][-1]["content"]
+    assert len(seen) < 9000 and seen.endswith("</untrusted>")
+
+
+@pytest.mark.parametrize("written,spoken", [
+    (["Hel", "lo there", ". How", " are you?\n", "Fine"], ["Hello there.", "How are you?", "Fine"]),
+    (["It costs 3.50 today. ", "OK."], ["It costs 3.50 today.", "OK."]),
+    (["Dr. Lee said e.g. nothing. Bye"], ["Dr. Lee said e.g. nothing.", "Bye"]),
+    (["When the rain finally stops this afternoon, we could go out and ", "walk."], ["When the rain finally stops this afternoon,", "we could go out and walk."]),
+])
+def test_sentences(written, spoken):
+    from jarvis_brain.sentences import Sentences
+
+    cutter = Sentences()
+    assert [s for piece in written for s in cutter.add(piece)] + cutter.rest() == spoken

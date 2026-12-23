@@ -15,8 +15,8 @@ import threading
 import time
 
 from .ears import Ears, Microphone, Whisper
-from .mouth import Mouth
 from .panel import Panel
+from .system_voice import Mouth
 
 
 def follow(panel: Panel, mouth: Mouth) -> None:

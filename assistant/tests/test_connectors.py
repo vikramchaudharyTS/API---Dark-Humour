@@ -140,8 +140,8 @@ def test_fetch_reads_text_and_rechecks_redirects(gate, config, monkeypatch):
 def test_search_results_become_openable(gate, config):
     config.brave_api_key = "k"
     web = Web(config, gate.store)
-    web._get = lambda url, headers, redirects: (json.dumps({"web": {"results": [{"title": "A", "url": "https://a.example/", "description": "<b>x</b>"}]}}), "")
-    assert web.search("a")[0]["summary"] == "x"
+    web._get = lambda url, headers=None, redirects=5, timeout=20: (json.dumps({"web": {"results": [{"title": "A", "url": "https://a.example/", "description": "<b>x</b>"}]}}), "")
+    assert web.search("a")["results"][0]["summary"] == "x"
     assert gate.store.query("SELECT url FROM urls") == [{"url": "https://a.example/"}]
 
 
@@ -157,3 +157,39 @@ def test_app_names_are_matched_carefully():
         pick_app("o", apps)
     with pytest.raises(ValueError, match="no installed app"):
         pick_app("photoshop", apps)
+
+
+def test_search_needs_no_account_and_reads_the_first_pages(gate, config, monkeypatch):
+    import ddgs
+
+    class Engines:
+        def __init__(self, timeout): pass
+        def text(self, query, max_results): return [{"title": "Final", "href": f"https://{n}.example/", "body": "who won"} for n in "abcd"]
+        def news(self, query, max_results): return [{"title": "New", "url": "https://n.example/", "body": "b", "date": "2026-12-23"}]
+    monkeypatch.setattr(ddgs, "DDGS", Engines)
+    web = Web(config, gate.store)
+
+    def get(url, headers=None, redirects=5, timeout=20):
+        if "b.example" in url:
+            raise OSError("down")
+        return "<nav>Menu menu menu menu menu menu menu final menu</nav><p>The final was won by the home team, three goals to one.</p><p>Cookies are used on this page to improve your experience.</p>", "text/html"
+    web._get = get
+    found = web.search("who won the final")["results"]
+    assert found[0]["from_the_page"] == "The final was won by the home team, three goals to one." and "from_the_page" not in found[1]
+    assert gate.store.query("SELECT url FROM urls WHERE url='https://d.example/'")  # may be opened without asking
+    assert web.search("x", news=True)["results"][0]["when"] == "2026-12-23"
+
+
+def test_weather_picks_the_right_place(gate, config):
+    web = Web(config, gate.store)
+
+    def get(url, headers=None, redirects=5, timeout=20):
+        if "geocoding" in url:
+            return json.dumps({"results": [{"name": "Paris", "country": "France", "latitude": 48.8, "longitude": 2.3}, {"name": "Paris", "admin1": "Texas", "country": "United States", "latitude": 33.6, "longitude": -95.5}]}), ""
+        assert "latitude=33.6" in url
+        return json.dumps({"current": {"time": "2026-12-23T10:00", "weather_code": 61, "temperature_2m": 9, "apparent_temperature": 7, "wind_speed_10m": 12, "relative_humidity_2m": 80},
+                           "daily": {"time": ["2026-12-23"], "weather_code": [0], "temperature_2m_max": [12], "temperature_2m_min": [3], "precipitation_probability_max": [70],
+                                     "sunrise": ["2026-12-23T07:20"], "sunset": ["2026-12-23T17:15"]}}), ""
+    web._get = get
+    report = web.weather("Paris, Texas")
+    assert report["place"] == "Paris, Texas, United States" and report["now"]["sky"] == "light rain" and report["days"][0]["sunset"] == "17:15"

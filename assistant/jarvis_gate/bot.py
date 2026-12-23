@@ -55,7 +55,7 @@ class Bot:
                 time.sleep(5)
 
     # --- to the owner ---------------------------------------------------------------
-    def tell(self, text: str, kind: str) -> None:
+    def tell(self, text: str, kind: str, spoken: bool = False) -> None:
         if kind == "activity":
             return
         for start in range(0, len(text), 4000):

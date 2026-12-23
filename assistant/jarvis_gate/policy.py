@@ -171,7 +171,9 @@ RULES: MappingProxyType[str, Rule] = MappingProxyType({
     "phone.key": _phone("Press a phone button.", obj(key={"type": "string", "enum": ["home", "back", "recents", "enter", "power", "volume_up", "volume_down"]})),
     "phone.open_app": _phone("Open an Android app by package name, e.g. com.google.android.youtube.", obj(package=SHORT)),
     # --- Web --------------------------------------------------------------------------
-    "web.search": Rule(A, "Search the web.", obj(query={"type": "string", "minLength": 1, "maxLength": 300}), untrusted=True),
+    "web.search": Rule(A, "Search the web. Returns results with the fitting lines from the first pages. news=true for current events.",
+                       obj(["query"], query={"type": "string", "minLength": 1, "maxLength": 300}, news=BOOL), untrusted=True),
+    "web.weather": Rule(A, "Current weather and a 7-day forecast for a town or city.", obj(place=SHORT)),
     "web.fetch": Rule(A, "Read a web page as text. Pages found through web.search open automatically; other addresses ask the owner.",
                       obj(url={"type": "string", "minLength": 8, "maxLength": 2000}), untrusted=True),
     # --- Talking to the owner --------------------------------------------------------------

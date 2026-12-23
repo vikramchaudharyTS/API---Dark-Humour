@@ -34,9 +34,9 @@ def main() -> None:
     parser.add_argument("--demo", action="store_true", help="pretend Telegram and YouTube accounts")
     args = parser.parse_args()
     cfg = prepare()
-    if not win.first_copy():
-        code = cfg.data_dir / "setup-code"
-        return win.open_panel(f"http://127.0.0.1:{cfg.dashboard_port}/" + (f"#setup={code.read_text(encoding='utf-8')}" if code.exists() else ""))
+    running = []
+    if not win.first_copy(lambda: running and running[0].open()):
+        return
     if args.demo:
         cfg = replace(cfg, demo=True)
     if cfg.mode == "locked" and (problems := settings.lock_problems(cfg)):
@@ -44,13 +44,15 @@ def main() -> None:
 
     from .desktop import Desktop
     from .icon import Icon
+    from .window import Window
 
     desktop = Desktop(cfg, Store(cfg.data_dir / "gate.db"), brain_settings.load(str(brain_home())))
-    desktop.icon = Icon(desktop)
+    desktop.icon, desktop.window = Icon(desktop), Window(desktop, cfg.code_dir.parent / "jarvis.ico")
+    running.append(desktop)
+    desktop.icon.start()
     desktop.start()
-    if not args.background or not desktop.gate.pin.is_set():
-        desktop.open()
-    desktop.icon.run()
+    desktop.window.run(show=not args.background or not desktop.gate.pin.is_set())
+    desktop.icon.stop()
 
 
 if __name__ == "__main__":

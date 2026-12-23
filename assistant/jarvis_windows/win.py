@@ -1,14 +1,12 @@
-"""Small Windows things: start at login, one copy at a time, stay awake, locked screen, windows and sounds."""
+"""Small Windows things: start at login, one copy at a time, stay awake, locked screen, windows, sound devices."""
 
 from __future__ import annotations
 
 import ctypes
-import math
 import os
-import struct
 import subprocess
 import sys
-import wave
+import threading
 from pathlib import Path
 
 RUN_KEY, NAME = r"Software\Microsoft\Windows\CurrentVersion\Run", "Jarvis"
@@ -18,10 +16,24 @@ def message(text: str) -> None:
     ctypes.windll.user32.MessageBoxW(None, text, "Jarvis", 0x40010)
 
 
-def first_copy() -> bool:
+def first_copy(when_started_again) -> bool:
+    """False if Jarvis is already running. That one is then asked to show its window."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = kernel.CreateEventW.restype = ctypes.c_void_p
+    kernel.WaitForSingleObject.argtypes, kernel.SetEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32], [ctypes.c_void_p]
     first_copy.handle = kernel.CreateMutexW(None, False, "Local\\JarvisDesktop")
-    return ctypes.get_last_error() != 183
+    first = ctypes.get_last_error() != 183
+    knock = kernel.CreateEventW(None, False, False, "Local\\JarvisShow")
+
+    def wait():
+        while kernel.WaitForSingleObject(knock, 0xFFFFFFFF) == 0:
+            when_started_again()
+    if first:
+        threading.Thread(target=wait, daemon=True, name="door").start()
+    else:
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)
+        kernel.SetEvent(knock)
+    return first
 
 
 def starts_at_login() -> bool:
@@ -65,30 +77,45 @@ def stay_awake(on: bool) -> None:
     ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x1 if on and power.plugged_in == 1 else 0))
 
 
-def open_panel(url: str) -> None:
-    """In Edge's app mode it looks like a program instead of a browser tab."""
+def open_panel(url: str, profile: Path) -> None:
+    """The fallback for the window: Edge without tabs, and with a profile of its own, so without your extensions."""
     for folder in ("ProgramFiles(x86)", "ProgramFiles"):
         edge = Path(os.environ.get(folder, "C:\\"), "Microsoft", "Edge", "Application", "msedge.exe")
         if edge.exists():
-            subprocess.Popen([str(edge), f"--app={url}"])
+            subprocess.Popen([str(edge), f"--app={url}", f"--user-data-dir={profile}", "--no-first-run", "--disable-extensions"])
             return
     os.startfile(url)
 
 
-class Chimes:
-    def __init__(self, folder: Path):
-        self._folder = folder
-        for name, tones in {"listening": (660, 990), "done": (660,), "nothing": (440, 330)}.items():
-            frames = b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * tone * i / 22050) * min(1, i / 200, (1800 - i) / 400)))
-                              for tone in tones for i in range(1800))
-            with wave.open(str(folder / f"{name}.wav"), "wb") as out:
-                out.setparams((1, 2, 22050, 0, "NONE", ""))
-                out.writeframes(frames)
+def to_front(handle: int) -> None:
+    """Windows only lets the program in front do this, unless it looks like a key was pressed."""
+    user, handle = ctypes.windll.user32, ctypes.c_void_p(handle)
+    user.keybd_event(0x12, 0, 0, 0)
+    user.SetForegroundWindow(handle)
+    user.keybd_event(0x12, 0, 2, 0)
 
-    def play(self, name: str) -> None:
-        import winsound
 
+def default_devices() -> tuple[str, str]:
+    """Which speakers and microphone Windows uses right now, to follow when you plug in a headset."""
+    sys.coinit_flags = 0  # comtypes reads this when it is loaded; the sound code needs the same mode
+    import comtypes
+    from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
+
+    if not hasattr(default_devices, "find"):
+        class Device(IUnknown):
+            _iid_ = GUID("{D666063F-1587-4E43-81F1-B948E807363F}")
+            _methods_ = [COMMETHOD([], HRESULT, "Activate"), COMMETHOD([], HRESULT, "OpenPropertyStore"),
+                         COMMETHOD([], HRESULT, "GetId", (["out"], ctypes.POINTER(ctypes.c_wchar_p), "id"))]
+
+        class Devices(IUnknown):
+            _iid_ = GUID("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+            _methods_ = [COMMETHOD([], HRESULT, "EnumAudioEndpoints"),
+                         COMMETHOD([], HRESULT, "GetDefaultAudioEndpoint", (["in"], ctypes.c_int, "flow"), (["in"], ctypes.c_int, "role"), (["out"], ctypes.POINTER(ctypes.POINTER(Device)), "device"))]
+        default_devices.find = lambda: comtypes.CoCreateInstance(GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), Devices)
+
+    def name(flow: int) -> str:
         try:
-            winsound.PlaySound(str(self._folder / f"{name}.wav"), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-        except RuntimeError:  # no speakers
-            pass
+            return default_devices.find().GetDefaultAudioEndpoint(flow, 0).GetId()
+        except (OSError, comtypes.COMError):  # none at all
+            return ""
+    return name(0), name(1)

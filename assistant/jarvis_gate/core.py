@@ -58,6 +58,8 @@ class Gate:
         self.pin = Pin(store)
         self.on_pending = []  # callables that tell the owner about a new request
         self.on_say = []
+        self.on_part = []  # callables that get an answer sentence by sentence, while it is still being written
+        self.turn = 0  # goes up when the owner interrupts; answers that belong to an older turn stop
         self.last_via = ""  # where the owner last talked to Jarvis: dashboard, telegram or voice
         self._results: dict[str, dict] = {}
         self._ui_lock = threading.Lock()
@@ -323,12 +325,30 @@ class Gate:
     def owner_said(self, text: str, via: str) -> None:
         self.last_via = via
         self.store.say(text, "you")
-        self.store.put_event("owner_message", text=text, via=via)
+        self.store.put_event("owner_message", text=text, via=via, turn=self.turn)
 
-    def say(self, text: str, kind: str = "reply") -> None:
+    def tell_brain(self, kind: str) -> None:
+        """hello: introduce yourself. warm_up: the owner is about to say something."""
+        self.store.put_event(kind, turn=self.turn)
+
+    def interrupt(self) -> None:
+        """The owner started talking: whatever Jarvis is saying no longer matters."""
+        self.turn += 1
+
+    def part(self, text: str, turn: int) -> bool:
+        """One more sentence of an answer. False means: stop, the owner has moved on."""
+        if turn != self.turn or self.paused:
+            return False
+        if text:
+            for tell in self.on_part:
+                tell(text)
+        return True
+
+    def say(self, text: str, kind: str = "reply", spoken: bool = False) -> None:
+        """A whole message. spoken: it already went out through part()."""
         self.store.say(text, kind)
         for tell in self.on_say:
-            threading.Thread(target=tell, args=(text, kind), daemon=True).start()
+            threading.Thread(target=tell, args=(text, kind, spoken), daemon=True).start()
 
     def next_event(self, wait: float) -> dict | None:
         deadline = time.monotonic() + min(max(float(wait), 0), 60)

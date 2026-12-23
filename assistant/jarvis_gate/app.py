@@ -53,8 +53,6 @@ def build(config: Config, store: Store | None = None) -> Gate:
     if sys.platform == "darwin":
         expose("mac", Mac())
     expose("web", Web(config, store))
-    if not config.brave_api_key:
-        handlers.pop("web.search")
     if config.screen_enabled:
         expose("screen", Screen())
     if config.phone_enabled:

@@ -126,7 +126,7 @@ def test_everything_that_sends_publishes_or_controls_asks():
     assert free == {
         "telegram.unread", "telegram.find_chat", "telegram.read", "youtube.channel", "youtube.videos", "youtube.analytics",
         "video.probe", "video.transcribe", "video.improve", "video.make_shorts", "files.list", "files.read", "files.write",
-        "mac.list_shortcuts", "web.search", "web.fetch", "owner.notify",
+        "mac.list_shortcuts", "web.search", "web.weather", "web.fetch", "owner.notify",
     }
 
 

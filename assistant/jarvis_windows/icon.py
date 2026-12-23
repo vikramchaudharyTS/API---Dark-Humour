@@ -2,38 +2,48 @@
 
 from __future__ import annotations
 
+import threading
+
 import pystray
 from pystray import Menu, MenuItem
 
 from . import win
 from .picture import picture
 
+COLOURS = {"off": "#6b6b6b", "stopped": "#6b6b6b", "asleep": "#f4f4f4"}
+WORDS = {"off": "microphone off", "stopped": "stopped", "asleep": 'say "Hey Jarvis"', "listening": "listening", "hearing": "listening", "thinking": "thinking", "speaking": "speaking"}
+
 
 class Icon:
     def __init__(self, desktop):
         self._desktop = desktop
-        listening = lambda item: not desktop.mic.muted.is_set()
         self._icon = pystray.Icon("Jarvis", picture("#f4f4f4"), "Jarvis", Menu(
             MenuItem("Open Jarvis", lambda: desktop.open(), default=True),
-            MenuItem("Talk now", lambda: desktop.talk_now(), enabled=listening),
+            MenuItem("Talk now", lambda: desktop.talk_now(), enabled=lambda item: desktop.talk is not None),
             Menu.SEPARATOR,
-            MenuItem("Listen for \"Hey Jarvis\"", lambda: desktop.set_listening(desktop.mic.muted.is_set()), checked=listening),
+            MenuItem("Listen for \"Hey Jarvis\"", lambda: desktop.set_listening(not desktop.listens), checked=lambda item: desktop.listens),
             MenuItem("Start with Windows", lambda: win.start_at_login(not win.starts_at_login()), checked=lambda item: win.starts_at_login()),
             Menu.SEPARATOR,
             MenuItem("Stop everything", lambda: desktop.gate.stop("icon")),
-            MenuItem("Quit", lambda: self._icon.stop()),
+            MenuItem("Quit", lambda: desktop.quit()),
         ))
-        self._ring = "#f4f4f4"
+        self._shown = ()
 
     def refresh(self) -> None:
-        texts = [t for t in self._desktop.panel.status.values() if t]
-        self._icon.title = ("Jarvis: " + ". ".join(texts))[:127]
-        ring = "#e4002b" if "I'm listening" in texts else "#6b6b6b" if self._desktop.mic.muted.is_set() else "#f4f4f4"
-        if ring != self._ring:
-            self._ring, self._icon.icon = ring, picture(ring)
+        now = self._desktop.live()
+        waiting = next((f"{s.name}: {s.doing} {100 * s.done // s.total}%" if s.total else f"{s.name}: {s.doing}" for s in self._desktop.steps if not s.ready), "")
+        title, ring = ("Jarvis, " + (now["note"] or waiting or WORDS[now["state"]]))[:127], COLOURS.get(now["state"], "#ff8a3c")
+        if (title, ring) != self._shown:
+            self._shown, self._icon.title, self._icon.icon = (title, ring), title, picture(ring)
 
     def notify(self, text: str, title: str) -> None:
-        self._icon.notify(text, title)
+        try:
+            self._icon.notify(text, title)
+        except Exception as err:
+            print(f"notification: {err}")
 
-    def run(self) -> None:
-        self._icon.run()
+    def start(self) -> None:
+        threading.Thread(target=self._icon.run, daemon=True, name="icon").start()
+
+    def stop(self) -> None:
+        self._icon.stop()

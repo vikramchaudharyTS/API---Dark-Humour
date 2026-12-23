@@ -1,4 +1,8 @@
-"""Web search and page reading. Can't reach the owner's own network, only the public internet."""
+"""Web search, weather and page reading. Can't reach the owner's own network, only the public internet.
+
+Search works without an account: ddgs asks public search engines the way a browser would.
+With a Brave Search key in gate.toml, the official Brave API is used first.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,7 @@ import re
 import socket
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from html.parser import HTMLParser
 from urllib.parse import urlencode, urljoin, urlsplit
 
@@ -18,7 +23,7 @@ AGENT = "Mozilla/5.0 (compatible; PersonalAssistant/1.0)"
 
 
 class _Text(HTMLParser):
-    SKIP = {"script", "style", "noscript", "svg", "template"}
+    SKIP = {"script", "style", "noscript", "svg", "template", "nav", "footer", "aside", "form", "button", "select", "iframe"}
     BREAK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "section", "article"}
 
     def __init__(self):
@@ -60,16 +65,16 @@ class Web:
         self._cfg, self._store = config, store
         self._resolve = public_address
 
-    def _get(self, url: str, headers: dict | None = None, redirects: int = 5) -> tuple[str, str]:
+    def _get(self, url: str, headers: dict | None = None, redirects: int = 5, timeout: float = 20) -> tuple[str, str]:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
             raise ValueError("only ordinary http(s) addresses")
         secure = parts.scheme == "https"
         port = parts.port or (443 if secure else 80)
-        sock = socket.create_connection((self._resolve(parts.hostname, port), port), timeout=20)
+        sock = socket.create_connection((self._resolve(parts.hostname, port), port), timeout=timeout)
         if secure:
             sock = ssl.create_default_context().wrap_socket(sock, server_hostname=parts.hostname)
-        connection = http.client.HTTPConnection(parts.hostname, port, timeout=20)
+        connection = http.client.HTTPConnection(parts.hostname, port, timeout=timeout)
         connection.sock = sock
         try:
             target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
@@ -78,7 +83,7 @@ class Web:
             if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                 if not redirects:
                     raise ValueError("too many redirects")
-                return self._get(urljoin(url, response.getheader("Location")), None, redirects - 1)
+                return self._get(urljoin(url, response.getheader("Location")), None, redirects - 1, timeout)
             if response.status >= 400:
                 raise RuntimeError(f"the site answered {response.status}")
             kind = response.getheader("Content-Type", "")
@@ -94,12 +99,84 @@ class Web:
         text = html_to_text(body) if "html" in kind else body
         return text[:MAX_CHARS] + (f"\n… cut, {len(text):,} characters in total" if len(text) > MAX_CHARS else "")
 
-    def search(self, query: str) -> list[dict]:
-        if not self._cfg.brave_api_key:
-            raise RuntimeError("web search needs a Brave Search API key in gate.toml under [web]")
-        address = "https://api.search.brave.com/res/v1/web/search?" + urlencode({"q": query, "count": 10})
-        body, _ = self._get(address, {"X-Subscription-Token": self._cfg.brave_api_key}, redirects=0)
-        found = json.loads(body).get("web", {}).get("results", [])
+    def search(self, query: str, news: bool = False) -> dict:
+        problems, found = [], []
+        for ask in ([self._brave] if self._cfg.brave_api_key else []) + [self._engines]:
+            try:
+                if found := ask(query, news):
+                    break
+            except Exception as err:  # one search engine being down must not stop the other
+                problems.append(f"{type(err).__name__}: {err}"[:200])
+        if not found:
+            raise RuntimeError("the search engines didn't answer. " + "; ".join(problems) if problems else "nothing was found")
         for item in found:  # these may now be opened without asking
             self._store.run("INSERT OR REPLACE INTO urls(url,ts) VALUES(?,?)", item["url"], time.time())
-        return [{"title": r["title"], "url": r["url"], "summary": html_to_text(r.get("description", ""))} for r in found]
+        self._read_along(query, found[:3])
+        return {"today": time.strftime("%A %d %B %Y"), "results": found}
+
+    def _brave(self, query: str, news: bool) -> list[dict]:
+        kind = "news" if news else "web"
+        address = f"https://api.search.brave.com/res/v1/{kind}/search?" + urlencode({"q": query, "count": 8})
+        data = json.loads(self._get(address, {"X-Subscription-Token": self._cfg.brave_api_key}, 0)[0])
+        return [_result(r["title"], r["url"], r.get("description", ""), r.get("age", "")) for r in (data if news else data.get("web", {})).get("results", [])]
+
+    def _engines(self, query: str, news: bool) -> list[dict]:
+        from ddgs import DDGS
+
+        engine = DDGS(timeout=8)
+        if news:
+            return [_result(r["title"], r["url"], r.get("body", ""), r.get("date", "")) for r in engine.news(query, max_results=8)]
+        return [_result(r["title"], r["href"], r.get("body", "")) for r in engine.text(query, max_results=8)]
+
+    def _read_along(self, query: str, items: list[dict]) -> None:
+        """Add the most fitting lines of the first pages, so one search is usually enough to answer."""
+        def read(item: dict) -> None:
+            if lines := best_lines(query, html_to_text(self._get(item["url"], None, 3, 4)[0])):
+                item["from_the_page"] = lines
+
+        pool = ThreadPoolExecutor(len(items) or 1)
+        wait([pool.submit(read, item) for item in items], timeout=5)
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    def weather(self, place: str) -> dict:
+        spots = json.loads(self._get("https://geocoding-api.open-meteo.com/v1/search?" + urlencode({"name": place.split(",")[0].strip(), "count": 5}))[0]).get("results")
+        if not spots:
+            raise ValueError(f"I don't know a place called {place}")
+        wanted = {w.casefold() for w in re.findall(r"\w+", place)}
+        spot = max(spots, key=lambda s: len(wanted & {w.casefold() for k in ("name", "admin1", "country", "country_code") for w in re.findall(r"\w+", str(s.get(k, "")))}))
+        data = json.loads(self._get("https://api.open-meteo.com/v1/forecast?" + urlencode({
+            "latitude": spot["latitude"], "longitude": spot["longitude"], "timezone": "auto", "forecast_days": 7,
+            "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"}))[0])
+        now, days = data["current"], data["daily"]
+        return {
+            "place": ", ".join(str(spot[k]) for k in ("name", "admin1", "country") if spot.get(k)),
+            "now": {"local_time": now["time"], "sky": SKY.get(now["weather_code"], "unknown"), "temperature_c": now["temperature_2m"], "feels_like_c": now["apparent_temperature"],
+                    "wind_kmh": now["wind_speed_10m"], "humidity_percent": now["relative_humidity_2m"]},
+            "days": [{"date": days["time"][i], "sky": SKY.get(days["weather_code"][i], "unknown"), "high_c": days["temperature_2m_max"][i], "low_c": days["temperature_2m_min"][i],
+                      "chance_of_rain_percent": days["precipitation_probability_max"][i], "sunrise": days["sunrise"][i][-5:], "sunset": days["sunset"][i][-5:]} for i in range(len(days["time"]))],
+        }
+
+
+SKY = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
+       56: "freezing drizzle", 57: "freezing drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain", 71: "light snow", 73: "snow",
+       75: "heavy snow", 77: "snow grains", 80: "light showers", 81: "showers", 82: "violent showers", 85: "snow showers", 86: "heavy snow showers",
+       95: "thunderstorm", 96: "thunderstorm with hail", 99: "thunderstorm with heavy hail"}
+
+
+def _result(title: str, url: str, summary: str, when: str = "") -> dict:
+    return {"title": html_to_text(title), "url": url, "summary": html_to_text(summary)[:400], **({"when": when} if when else {})}
+
+
+def best_lines(query: str, text: str, limit: int = 700) -> str:
+    """The lines that share the most words with the question, in the order of the page."""
+    wanted = {w for w in re.findall(r"\w{3,}", query.casefold())}
+    lines = [line for line in text.split("\n") if 40 < len(line)]
+    scored = sorted(((len(wanted & set(re.findall(r"\w{3,}", line.casefold()))) + bool(re.search(r"\d", line)) * 0.5, -i) for i, line in enumerate(lines)), reverse=True)
+    chosen, used = [], 0
+    for score, i in scored:
+        if score < 1 or used >= limit:
+            break
+        chosen.append(-i)
+        used += len(lines[-i])
+    return " … ".join(lines[i][:limit] for i in sorted(chosen))[:limit]

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds JarvisSetup.exe on Linux. Needs: makensis (apt install nsis), python3 with pip, curl, unzip.
+# Builds JarvisSetup.exe on Linux. Needs: makensis (apt install nsis), python3 with pip, numpy and pillow, curl, unzip.
 #   build.sh            -> dist/JarvisSetup.exe
 #   build.sh --update   also refreshes the locked package versions first (needs uv)
 set -euo pipefail
@@ -43,6 +43,7 @@ cp requirements.lock "$WORK/files/"
 grep -oE "^[A-Za-z0-9._-]+==[^ ]+" bundled.lock > "$WORK/files/bundled.txt"
 mkdir "$WORK/files/app"
 (cd ../.. && cp -r jarvis_common jarvis_gate jarvis_brain jarvis_voice jarvis_windows config README.md "$WORK/files/app/")
+(cd ../.. && python3 -m jarvis_voice.pocket "$WORK/files/app/bin")  # Jarvis's voice
 find "$WORK/files" -name __pycache__ -prune -exec rm -rf {} +
 # -I keeps Python from looking anywhere but its own folder, so tell it here where the app is
 echo '..\..\..\app' > "$WORK/files/python/Lib/site-packages/jarvis.pth"

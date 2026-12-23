@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import time
 import traceback
 from datetime import datetime
@@ -16,6 +17,8 @@ from .memory import Memory
 from .tools import Toolbox, describe_outcome, quote_untrusted
 
 QUIET_SECONDS = 15  # let someone finish a burst of messages before reacting
+WAIT_WORDS = ("Let me check.", "One moment.", "Let me look that up.", "Give me a second.")
+SLOW = ("web_", "video_", "telegram_", "youtube_", "shell_")  # tools worth saying "one moment" for
 
 
 class Service:
@@ -38,9 +41,24 @@ class Service:
     def _activity(self, text: str) -> None:
         self.gate.call("activity", text=text)
 
-    def _say(self, text: str) -> None:
+    def _say(self, text: str, spoken: bool = False) -> None:
         if text:
-            self.gate.call("say", text=text)
+            self.gate.call("say", text=text, spoken=spoken)
+
+    def _answer(self, brain, text: str, turn: int | None) -> None:
+        """Think, and pass the answer on sentence by sentence so it can be spoken right away."""
+        if turn is None:
+            return self._say(brain.run(self._stamp(text)))
+        said = []
+
+        def tell(sentence: str) -> bool:
+            said.append(sentence) if sentence else None
+            return self.gate.call("part", text=sentence, turn=turn)
+
+        def on_tool(name: str) -> None:
+            if not said and name.startswith(SLOW):
+                self.gate.call("part", text=random.choice(WAIT_WORDS), turn=turn)
+        self._say(brain.run(self._stamp(text), tell, on_tool), spoken=True)
 
     @staticmethod
     def _stamp(text: str) -> str:
@@ -65,7 +83,11 @@ class Service:
                         brain.reset()
                     return self._say("Fresh start. I still have my saved memories.")
                 spoken = prompts.SPOKEN if event.get("via") == "voice" else ""
-                self._say(self.main.run(self._stamp(spoken + event["text"])))
+                self._answer(self.main, spoken + event["text"], event.get("turn"))
+            elif kind == "hello":  # first start after installing
+                self._answer(self.main, prompts.HELLO, event.get("turn"))
+            elif kind == "warm_up":
+                self.main.warm_up()
             elif kind == "request_result":
                 self._outcome(event)
             elif kind == "telegram_message":
@@ -74,6 +96,7 @@ class Service:
                     chat["messages"].append(event["message"])
                     chat["last"] = time.monotonic()
         except BrainError as err:
+            print(f"{kind}: {err}")
             self._say(str(err))
 
     def _outcome(self, event: dict) -> None:

@@ -1,155 +1,341 @@
-"""Ties it together: the gate, the ears, the voice and the icon."""
+"""Ties it together: the gate, the ears, the voice, the window and the icon."""
 
 from __future__ import annotations
 
+import random
 import re
 import secrets
 import threading
 import time
 import traceback
+from dataclasses import asdict
 
 from jarvis_gate.app import start as start_gate
-from jarvis_voice.ears import Ears, Microphone, Whisper
 from jarvis_voice.mouth import Mouth
+from jarvis_voice.pocket import DEFAULT, VOICES, Pocket
+from jarvis_voice.sound import Room
+from jarvis_voice.talk import Talk
 
 from . import win
-from .model import Model
+from .model import Model, Step
 
-HUSH = {"stop", "stop talking", "stop it", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel", "enough", "that's enough", "thanks", "thank you"}
+HUSH = {"stop", "stop talking", "stop it", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel", "enough", "thats enough", "wait", "hold on", "nothing"}
+BYE = {"bye", "goodbye", "good bye", "bye bye", "thats all", "that is all", "thats it", "go to sleep", "see you", "see you later", "talk later", "thats all thanks", "thats all thank you"}
+THANKS = {"thanks", "thank you", "thank you so much", "thanks a lot", "cheers", "great thanks", "ok thanks", "okay thanks", "okay thank you", "ok thank you"}
 STOP_ALL = re.compile(r"(emergency stop|stop everything|stop jarvis|shut down everything)")
-LISTENING, OFF = 'Listening for "Hey Jarvis"', "Microphone off"
+TRY = "Hello. This is how I sound. If you like it, I'll keep it."
 
 
 class Desktop:
-    def __init__(self, cfg, store, brain, microphone=None, transcribe=None, mouth=None, chimes=None):
-        self.cfg = cfg
+    def __init__(self, cfg, store, brain, room=None, hear=None, voice=None):
+        self.cfg, self.store = cfg, store
         self.gate, self.panel = start_gate(cfg, store)
-        self.mic = microphone or Microphone(lambda problem: self._show("microphone", problem))
-        self._transcribe = transcribe
-        self.mouth = mouth if mouth is not None else Mouth(self._finished_speaking)
-        self.chimes = chimes or win.Chimes(cfg.data_dir)
-        self.model = Model(brain, lambda text: self._show("model", text)) if brain.mode != "cloud" else None
-        self.icon = None
-        self._now = threading.Event()  # listen without the wake word
+        self.steps = [Step("Voice", total=0), Step("Hearing")]
+        self.model = None
+        if brain.mode != "cloud":
+            self.steps.append(Step("Brain"))
+            self.model = Model(brain, self.steps[-1], cfg.data_dir)
+        self.room = room or Room(self._sound_problem, win.default_devices)
+        self.voice = voice or Pocket(cfg.code_dir / "bin/pocket-tts.exe", cfg.data_dir / "voice", self._chosen_voice)
+        self.mouth = Mouth(self.voice, self.room.player)
+        self._hear, self.talk = hear, None
+        self.icon = self.window = None
+        self._waiting = False  # you said or typed something and the answer isn't complete
+        self._last_talk = 0.0
+        self._problem, self._you, self._version = "", ("", 0), 0
         code = cfg.data_dir / "setup-code"
+        code.unlink(missing_ok=True)  # written by the first version
         if not self.gate.pin.is_set():
             self.panel.setup_code = secrets.token_urlsafe(24)
-            code.write_text(self.panel.setup_code, encoding="utf-8")
-        else:
-            code.unlink(missing_ok=True)
+        self.panel.live, self.panel.control, self.panel.details = self.live, self.control, self.details
+        self.panel.on_typed, self.panel.session_hours = self._typed, 24 * 365  # the window stays signed in until Jarvis stops
+        self.gate.on_part.append(self._part)
         self.gate.on_say.append(self._heard_from_jarvis)
         self.gate.on_pending.append(self._needs_permission)
+        self._mute_if_wanted()
 
-    # --- what you see ------------------------------------------------------------
-    def _show(self, what: str, text: str) -> None:
-        self.panel.status[what] = text
-        if self.icon:
-            self.icon.refresh()
+    # --- choices you make in the window, kept in the gate's own database ----------------
+    def _chosen_voice(self) -> str:
+        voice = self.store.get("voice") or self.cfg.voice_name
+        return voice if voice in VOICES else DEFAULT
+
+    @property
+    def listens(self) -> bool:
+        return self.store.get("listen", "1") == "1"
+
+    @property
+    def speaks(self) -> bool:
+        return self.cfg.voice_enabled and self.store.get("speak", "1" if self.cfg.voice_speak else "0") == "1"
+
+    def details(self) -> dict:
+        talk = {"listen": self.listens, "speak": self.speaks, "login": win.starts_at_login(), "voice": self._chosen_voice(),
+                "voices": [{"id": key, "name": v.name, "about": v.about} for key, v in VOICES.items()]} if self.cfg.voice_enabled else None
+        return {"talk": talk, "parts": [asdict(step) for step in self.steps]}
+
+    def control(self, what: str, body: dict) -> None:
+        if what == "mic":
+            self.talk.sleep() if self.talk and self.talk.awake else self.talk_now()
+        elif what == "hush":
+            self._interrupt()
+        elif what == "listen":
+            self.set_listening(not self.listens)
+        elif what == "speak":
+            self.store.set("speak", "0" if self.speaks else "1")
+            if not self.speaks:
+                self.mouth.hush()
+        elif what == "login":
+            win.start_at_login(not win.starts_at_login())
+        elif what == "voice" and body.get("voice") in VOICES:
+            self.store.set("voice", body["voice"])
+            self.mouth.hush()
+            self.say(TRY)
+        else:
+            raise ValueError("unknown control")
+        self._version += 1
+
+    # --- what the window shows ------------------------------------------------------------
+    def live(self) -> dict:
+        talk, speaking = self.talk, self.mouth.speaking
+        if self.gate.paused:
+            state = "stopped"
+        elif talk and talk.state in ("hearing", "speaking"):
+            state = talk.state
+        else:
+            state = "speaking" if speaking else "thinking" if self._waiting else "listening" if talk and talk.awake else "asleep" if self.listens else "off"
+        level = self.room.player.level if state == "speaking" else self.room.level if state in ("listening", "hearing") else 0
+        return {"state": state, "level": round(min(level, 1), 2), "say": self.room.player.now if speaking else "", "you": self._you, "note": self._problem, "v": self._version}
 
     def url(self) -> str:
-        code = "" if self.gate.pin.is_set() else f"#setup={self.panel.setup_code}"
-        return f"http://127.0.0.1:{self.cfg.dashboard_port}/{code}"
+        code = f"key={self.panel.new_key()}" if self.gate.pin.is_set() else f"setup={self.panel.setup_code}"
+        return f"http://127.0.0.1:{self.cfg.dashboard_port}/#{code}"
 
     def open(self) -> None:
-        win.open_panel(self.url())
+        """You opened the window, so you probably want to talk."""
+        if self.window:
+            self.window.show()
+        if self.talk and self.listens and self.gate.pin.is_set() and not self.gate.paused:
+            self.talk.start()
+
+    def _sound_problem(self, text: str) -> None:
+        self._problem = text
 
     # --- what it hears ---------------------------------------------------------------
-    def run_ears(self) -> None:
-        if not self.cfg.voice_enabled:
-            return
-        while True:
+    def _run_room(self) -> None:
+        checked, locked = 0.0, False
+        while self.cfg.voice_enabled:
             try:
-                return self._listen()
+                for block in self.room:
+                    if self.talk is None:
+                        continue
+                    if not self.cfg.voice_when_locked and time.monotonic() - checked > 1:
+                        checked, locked = time.monotonic(), win.screen_locked()
+                    if locked:
+                        self.talk.sleep() if self.talk.awake else None
+                        continue
+                    self.talk.idle = 120 if self.window and self.window.visible else 30
+                    self.talk.hear(block)
+                return
+            except Exception:
+                traceback.print_exc()
+                time.sleep(5)
+
+    def _get_voice(self) -> None:
+        step = self.steps[0]
+        while not step.ready:
+            try:
+                if hasattr(self.voice, "prepare"):
+                    step.show("how I sound", self.voice.size(self._chosen_voice()))
+                    self.voice.prepare(step.progress)
+                step.ready = True
+            except Exception as err:
+                print(f"voice: {type(err).__name__}: {err}")
+                step.problem = "Downloading my voice didn't work. Is the internet working? I'm trying again." if isinstance(err, OSError) else "My voice doesn't start. I'm trying again."
+                time.sleep(10)
+        while hasattr(self.voice, "fetch_all"):
+            try:
+                time.sleep(20)
+                return self.voice.fetch_all()
+            except OSError as err:
+                print(f"other voices: {err}")
+
+    def _get_hearing(self) -> None:
+        from jarvis_voice import hear, turn
+        from jarvis_common.fetch import fetch
+
+        step = self.steps[1]
+        while not step.ready:
+            try:
+                turn_model = None
+                if self._hear is None:
+                    step.show("how I understand you", hear.SIZE)
+                    turn_model = turn.Turn(fetch(turn.MODEL, self.cfg.data_dir / "speech"))
+                    self._hear = hear.listener(self.cfg, step.progress)
+                self.talk = Talk(self._hear, self.mouth, self._heard, self._called, self._woken, turn_model, self.cfg.voice_sensitivity)
+                step.ready = True
             except Exception as err:
                 traceback.print_exc()
-                self._show("voice", f"Voice isn't working ({err}). Trying again in a minute")
-                time.sleep(60)
-
-    def _listen(self) -> None:
-        if self._transcribe is None:
-            self._show("voice", "Getting speech recognition ready. The first time, this downloads about 500 MB")
-            self._transcribe = Whisper(self.cfg.voice_model, self.cfg.voice_language, str(self.cfg.data_dir / "speech"))
-        ears = Ears(self._transcribe, self._woken, self._heard, self._heard_nothing, self.cfg.voice_sensitivity)
-        self._show("voice", LISTENING)
-        checked, locked = 0.0, False
-        for block in self.mic:
-            if not self.cfg.voice_when_locked and time.monotonic() - checked > 1:
-                checked, locked = time.monotonic(), win.screen_locked()
-            if locked:
-                ears.forget() if ears.recording else None
-                continue
-            if self._now.is_set():
-                self._now.clear()
-                self.mic.drop()
-                ears.listen()
-                self.chimes.play("listening")
-                self._show("voice", "I'm listening")
-                continue
-            was_recording = ears.recording
-            ears.hear(block)
-            if was_recording and not ears.recording:
-                self.mic.drop()  # what came in while turning speech into text
+                step.problem = "Downloading speech recognition didn't work. Is the internet working? I'm trying again." if isinstance(err, OSError) else f"Speech recognition doesn't start ({err}). I'm trying again."
+                time.sleep(10)
 
     def _woken(self) -> None:
-        self.mouth.hush()
-        self.chimes.play("listening")
-        self._show("voice", "I'm listening")
-        if self.model:
-            self.model.warm_up()
+        self.room.speakers(True)
+        self.room.player.chime()
+        if self.gate.paused:
+            return
+        if time.monotonic() - self._last_talk > 240:
+            self.gate.tell_brain("warm_up")  # so the first answer comes as fast as the others
+        self._last_talk = time.monotonic()
 
-    def _heard_nothing(self) -> None:
-        self.chimes.play("nothing")
-        self._show("voice", LISTENING)
+    def _called(self) -> None:
+        """Only "Hey Jarvis", and then nothing."""
+        self.say(random.choice(("Yes?", "I'm here.", "Go ahead.", "What's up?")))
 
-    def _heard(self, text: str) -> None:
-        self._show("voice", LISTENING)
-        plain = re.sub(r"[^\w' ]", "", text).strip().casefold()
+    def _heard(self, text: str, interrupted: bool) -> None:
+        self._you = (text, self._you[1] + 1)
+        self._last_talk = time.monotonic()
+        plain = re.sub(r"[^\w ]", "", text).strip().casefold()
+        if interrupted or self._waiting:
+            self.gate.interrupt()
+        self._waiting = False
         if STOP_ALL.fullmatch(plain):
             self.gate.stop("voice")
-            self.mouth.say("Stopped. Nothing runs until you type your PIN.")
+            self.say("Stopped. Nothing runs until you type your PIN.")
         elif plain in HUSH:
-            self.chimes.play("done")
-        elif self.gate.paused:
-            self.mouth.say("I'm stopped. Type your PIN in my window to start me again.")
-        else:
-            self.chimes.play("done")
+            self.talk.answered() if self.talk else None
+        elif plain in BYE:
+            self.say(random.choice(("Talk soon.", "See you.", "Bye for now.")))
+            if self.talk:
+                self.talk.answered()
+                self.talk.sleep()
+        elif plain in THANKS:
+            self.say(random.choice(("Any time.", "You're welcome.", "Of course.")))
+            self.talk.answered() if self.talk else None
+        elif self._can_answer():
+            self._waiting = True
             self.gate.owner_said(text, "voice")
 
-    def talk_now(self) -> None:
+    def _can_answer(self) -> bool:
+        why = ""
+        if self.gate.paused:
+            why = "I'm stopped. Type your PIN in my window to start me again."
+        elif self.model and not self.model.ready.is_set():
+            step = self.steps[-1]
+            far = f" It's at {100 * step.done // step.total} percent." if step.total else ""
+            why = f"I can hear you, but my brain is still downloading.{far} I'll speak up when it's done."
+        if why:
+            self.talk.answered() if self.talk else None
+            self.say(why)
+        return not why
+
+    def _typed(self) -> None:
+        self._interrupt()
+        self._you = ("", self._you[1] + 1)
+        self._waiting = True
+        self._last_talk = time.monotonic()
+        if self.talk and self.talk.awake:
+            self.talk.expecting = True
+
+    def _interrupt(self) -> None:
         self.mouth.hush()
-        self._now.set()
+        self.gate.interrupt()
+        self._waiting = False
+        if self.talk:
+            self.talk.answered()
+
+    def talk_now(self) -> None:
+        if not self.talk:
+            return
+        self.mouth.hush()
+        self.room.muted.clear()
+        self.room.speakers(True)
+        self.talk.start()
 
     def set_listening(self, on: bool) -> None:
-        self.mic.muted.clear() if on else self.mic.muted.set()
-        self._show("voice", LISTENING if on else OFF)
+        self.store.set("listen", "1" if on else "0")
+        if not on and self.talk:
+            self.talk.sleep()
+        self._mute_if_wanted()
+        self._version += 1
+
+    def _mute_if_wanted(self) -> None:
+        """With "Hey Jarvis" switched off, the microphone is closed outside of conversations."""
+        wanted = not self.listens and not (self.talk and self.talk.awake)
+        self.room.muted.set() if wanted else self.room.muted.clear()
 
     # --- what it says -------------------------------------------------------------------
-    def _heard_from_jarvis(self, text: str, kind: str) -> None:
-        if self.cfg.voice_speak and (kind == "notification" or (kind == "reply" and self.gate.last_via == "voice")):
+    def say(self, text: str) -> None:
+        if self.speaks:
+            self.room.speakers(True)
             self.mouth.say(text)
 
-    def _finished_speaking(self, text: str) -> None:
-        if text.rstrip().endswith("?") and self.gate.last_via == "voice" and not self.mic.muted.is_set():
-            self._now.set()  # it asked you something, so just answer
+    def _part(self, text: str) -> None:
+        if self.gate.last_via != "telegram":
+            self.say(text)
+
+    def _heard_from_jarvis(self, text: str, kind: str, spoken: bool) -> None:
+        if kind == "reply":
+            self._waiting = False
+            if self.talk:
+                self.talk.answered()
+        if kind == "notification" or (kind == "reply" and not spoken and self.gate.last_via != "telegram"):
+            self.say(text)
+        self._version += 1
 
     def _needs_permission(self, row: dict) -> None:
         # Approving is never possible by voice: anyone in the room, or a video, could say "yes".
+        self._version += 1
         if self.icon:
             self.icon.notify(row["preview"][:200], "Jarvis needs your permission")
-        if self.gate.last_via == "voice":
-            if self.cfg.voice_speak:
-                self.mouth.say("I need your permission for that. Please check my window.")
-            if time.time() - self.panel.last_seen > 5:
-                self.open()
+        if self.gate.last_via != "telegram":
+            self.say("I need your permission for that. Have a look at my window.")
+            if self.window:
+                self.window.show()
 
     # --- background ----------------------------------------------------------------------
     def start(self) -> None:
-        jobs = [self.run_ears, self._housekeeping] + ([self.model.look_after] if self.model else [])
+        jobs = [self._housekeeping] + ([self.model.look_after] if self.model else [])
+        if self.cfg.voice_enabled:
+            jobs += [self._run_room, self._get_voice, self._get_hearing]
+        else:
+            self.steps[:2] = []
         for job in jobs:
             threading.Thread(target=job, daemon=True, name=job.__name__).start()
 
+    def _first_words(self) -> None:
+        """Once after installing: say hello, and say so if the downloads take a while."""
+        if self.store.get("greeted") == "2" or not self.gate.pin.is_set() or self.gate.paused:
+            return
+        if all(step.ready for step in self.steps):
+            self.store.set("greeted", "2")
+            self._waiting = True
+            self.talk_now()
+            if self.talk:
+                self.talk.expecting = True
+            self.gate.tell_brain("hello")
+        elif self.steps[0].ready and self.store.get("greeted") != "1" and not self.mouth.speaking:
+            self.store.set("greeted", "1")
+            self.say("Hi, I'm Jarvis. This is my voice. The rest of me is still downloading, and that can take a while. I'll speak up as soon as I'm ready.")
+
     def _housekeeping(self) -> None:
+        quiet_since = time.monotonic()
         while True:
-            self.gate.expire()
-            win.stay_awake(self.cfg.voice_keep_awake and self.cfg.voice_enabled and not self.mic.muted.is_set())
-            time.sleep(10)
+            try:
+                self.gate.expire()
+                win.stay_awake(self.cfg.voice_keep_awake and self.cfg.voice_enabled and self.listens)
+                self._first_words()
+                self._mute_if_wanted()
+                if self.mouth.speaking or self._waiting or self.talk and self.talk.awake:
+                    quiet_since = time.monotonic()
+                elif time.monotonic() - quiet_since > 4:
+                    self.room.speakers(False)
+                if self.icon:
+                    self.icon.refresh()
+            except Exception:
+                traceback.print_exc()
+            time.sleep(1)
+
+    def quit(self) -> None:
+        if hasattr(self.voice, "stop"):
+            self.voice.stop()
+        if self.window:
+            self.window.quit()

@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis python3-pil
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis python3-pil python3-numpy
       - run: deploy/windows/build.sh
       - uses: actions/upload-artifact@v4
         with: {name: JarvisSetup, path: assistant/dist/JarvisSetup.exe, if-no-files-found: error}
@@ -27,11 +27,20 @@ jobs:
       - run: pip install -q -r deploy/windows/requirements.in pytest && pip install -q --no-deps openwakeword==0.4.0
       - run: choco install -y --no-progress ffmpeg-full
       - run: python -X utf8 -m pytest tests -q -p no:cacheprovider
-      - run: python -X utf8 tests/windows/app.py
+  live-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 20}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a  # a virtual sound card
+      - run: pip install -q -r deploy/windows/requirements.in && pip install -q --no-deps openwakeword==0.4.0
+      - run: python -m jarvis_voice.pocket bin
+      - run: python -X utf8 -u tests/windows/live.py
+      - run: python -X utf8 -u tests/windows/app.py
         if: always()
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: screen, path: assistant/screen.png}
   lock-windows:
     needs: installer
     runs-on: windows-latest
@@ -53,4 +62,5 @@ jobs:
           Get-Command winget -ErrorAction SilentlyContinue | Format-List Source
           "{0} cores, {1:N0} GB memory" -f $env:NUMBER_OF_PROCESSORS, ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
         shell: pwsh
-      - run: python -X utf8 tests/windows/talk.py qwen3.5:4b
+      - run: python -m jarvis_voice.pocket bin
+      - run: python -X utf8 -u tests/windows/talk.py qwen3.5:4b

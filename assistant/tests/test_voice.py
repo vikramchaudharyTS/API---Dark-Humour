@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 import sys
+import time
 import wave
 
 import pytest
@@ -10,8 +11,9 @@ import pytest
 np = pytest.importorskip("numpy")
 pytest.importorskip("onnxruntime")
 
-from jarvis_voice.ears import Ears, without_wake_word  # noqa: E402
-from jarvis_voice.mouth import for_speaking  # noqa: E402
+from jarvis_voice.mouth import Mouth, for_speaking  # noqa: E402
+from jarvis_voice.sound import OUT, TICK, VOICE, Echo, Player  # noqa: E402
+from jarvis_voice.talk import Talk, is_echo, without_wake_word  # noqa: E402
 from jarvis_voice.wake import BLOCK, RATE  # noqa: E402
 
 
@@ -39,45 +41,132 @@ def say(tmp_path_factory):
     return go
 
 
+class Voice:
+    """Answers instantly with a hum of a tenth of a second per letter."""
+
+    def __call__(self, text):
+        yield (np.sin(np.arange(VOICE // 10 * len(text)) / 20) * 0.3).astype(np.float32)
+
+
 @pytest.fixture
-def ears():
-    happened, sounds = [], []
+def talk():
+    """A conversation in simulated time: hearing a block also plays 80 ms of whatever Jarvis is saying."""
+    heard, happened, words = [], [], ["what time is it?"]
+    player = Player()
 
     def transcribe(sound):
-        sounds.append(len(sound) / RATE)
-        return "Hey Jarvis, what time is it?"
-    made = Ears(transcribe, lambda: happened.append("woken"), happened.append, lambda: happened.append("nothing"))
-    made.happened, made.sounds = happened, sounds
+        heard.append(len(sound) / RATE)
+        return words[0]
+    made = Talk(transcribe, Mouth(Voice(), player), lambda text, over: happened.append((text, over)), lambda: happened.append("called"), lambda: happened.append("woken"))
+
+    def play(blocks):
+        for block in blocks:
+            made.hear(block)
+            for _ in range(8):
+                player.frame()
+            while not made._jobs.empty() or made.expecting and not happened[-1:] and not made._recording:
+                time.sleep(0.001)
+        time.sleep(0.05)
+    made.play, made.heard, made.happened, made.words = play, heard, happened, words
     return made
 
 
-def play(ears, blocks):
-    for block in blocks:
-        ears.hear(block)
+def speak(talk, text):
+    talk.mouth.say(text)
+    while not talk.mouth.player.seconds:
+        time.sleep(0.001)
 
 
-def test_hears_its_name_and_records_until_you_stop(ears, say):
-    play(ears, say("Hey Jarvis, what time is it in London right now?"))
-    assert ears.happened == ["woken", "what time is it?"]
-    assert 2 < ears.sounds[0] < 6
-    play(ears, say("Hey Jarvis, what time is it in London right now?"))
-    assert len(ears.happened) == 4  # and it works again afterwards
+def test_hears_its_name_and_records_until_you_stop(talk, say):
+    talk.words[0] = "Hey Jarvis, what time is it?"
+    talk.play(say("Hey Jarvis, what time is it in London right now?"))
+    assert talk.happened == ["woken", ("what time is it?", False)] and 2 < talk.heard[0] < 6
+    assert talk.state == "thinking"
+    talk.answered()
+    assert talk.state == "listening"
 
 
-def test_ignores_other_talk(ears, say):
-    play(ears, say("The harvest was great this year, and nobody asked Harris about the garden party. Please pass the salt."))
-    assert ears.happened == [] and not ears.recording
+def test_ignores_other_talk_while_asleep(talk, say):
+    talk.play(say("The harvest was great this year, and nobody asked Harris about the garden party. Please pass the salt."))
+    assert talk.happened == [] and talk.state == "asleep"
 
 
-def test_gives_up_when_nobody_says_anything_after_the_name(ears, say):
-    play(ears, say("Hey Jarvis!", after=8))
-    assert ears.happened == ["woken", "nothing"] and ears.sounds == []
+def test_answers_to_its_name_alone(talk, say):
+    talk.play(say("Hey Jarvis!", after=2))
+    assert talk.happened == ["woken", "called"] and talk.awake and talk.heard == []
 
 
-def test_can_listen_without_the_name(ears, say):
-    ears.listen()
-    play(ears, say("Yes, do it tomorrow morning."))
-    assert ears.happened == ["what time is it?"]
+def test_once_awake_you_just_talk_until_it_gets_quiet(talk, say):
+    talk.start()
+    for _ in range(2):
+        talk.play(say("Do it tomorrow morning, please."))
+        talk.answered()
+    assert talk.happened == [("what time is it?", False)] * 2
+    talk.idle = 5
+    talk.play(say("", after=6))
+    assert talk.state == "asleep"
+
+
+def test_you_can_interrupt(talk, say):
+    talk.start()
+    speak(talk, "This is a very long answer. " * 20)
+    talk.play(say("Stop, stop, that is not what I meant at all.", after=1.5))
+    assert talk.happened == [("what time is it?", True)] and not talk.mouth.speaking
+
+
+def test_a_noise_does_not_interrupt_for_good(talk, say):
+    talk.start()
+    talk.words[0] = ""
+    speak(talk, "This is a very long answer. " * 20)
+    talk.play(say("Mmmm hmmm, mmmm hmmm, hmmm.", after=1.5))
+    assert talk.happened == [] and talk.mouth.speaking and not talk.mouth.player.paused
+
+
+def test_it_does_not_answer_itself(talk, say):
+    talk.start()
+    talk.words[0] = "this is a long answer"
+    speak(talk, "This is a very long answer. " * 20)
+    talk.play(say("This is a very long answer, this is a very long answer.", after=1.5))
+    assert talk.happened == [] and talk.mouth.speaking and not talk.mouth.player.paused
+
+
+def test_a_pause_in_the_middle_is_not_the_end(talk, say):
+    talk._turn = lambda sound: 0.9 if len(sound) > 2.5 * RATE else 0.1
+    talk.start()
+    talk.play([*say("I would like to,", after=0.5), *say("go to London tomorrow.", before=0.1, after=1)])
+    assert len(talk.happened) == 1 and talk.heard[0] > 2
+
+
+def test_going_on_after_the_end_makes_it_one_question(talk, say):
+    talk.start()
+    talk.play([*say("What is the weather in London?", after=1.2), *say("and in Paris?", before=0.1, after=1.5)])
+    assert talk.happened[-1] == ("what time is it?", True) and talk.heard[-1] > talk.heard[0] + 0.5
+
+
+def test_the_player_knows_what_was_heard():
+    player = Player()
+    for name in ("one", "two"):
+        player.sentence(name)
+        player.put(np.ones(VOICE // 10, np.float32) * 0.5)
+    frames = [player.frame() for _ in range(15)]
+    assert player.now == "two" and abs(frames[5].mean() - 0.5) < 0.01 and len(frames[0]) == TICK
+    player.paused = True
+    faded = [np.abs(player.frame()).max() for _ in range(6)]
+    assert faded[-1] == 0 and player.seconds > 0 and np.abs(np.diff(np.concatenate(frames[2:]))).max() < 0.05
+    assert player.clear() == "one two" and player.seconds == 0
+
+
+def test_its_own_voice_is_removed_from_what_it_hears():
+    pytest.importorskip("livekit")
+    echo, noise = Echo(), np.random.default_rng(1)
+    sound = np.convolve(noise.normal(0, 1, OUT * 6), np.ones(8) / 8, "same") * (np.sin(np.arange(OUT * 6) / OUT * 9) > -0.3) * 6000
+    late = np.concatenate([np.zeros(OUT // 10), sound])[: len(sound)] * 0.4
+    left = []
+    for at in range(0, len(sound), TICK):
+        echo.far(sound[at:at + TICK].astype(np.int16))
+        left.append(echo.near(late[at:at + TICK].reshape(-1, 3).mean(1).astype(np.int16)))
+    before, after = np.sqrt(np.mean(late[OUT * 4:] ** 2)), np.sqrt(np.mean(np.concatenate(left)[RATE * 4:].astype(float) ** 2))
+    assert after < before / 20
 
 
 @pytest.mark.parametrize("heard,command", [
@@ -88,6 +177,13 @@ def test_the_name_is_cut_from_the_text(heard, command):
     assert without_wake_word(heard) == command
 
 
-def test_links_and_long_answers_are_not_read_out():
-    assert for_speaking("See **this**: https://example.com/a?b=c now") == "See  this : a link now"
-    assert len(for_speaking("One sentence. " * 200)) < 1000
+@pytest.mark.parametrize("written,spoken", [
+    ("See **this**: https://example.com/a?b=c now \U0001F600", "See this : a link now"), ("It's 21°C, 80% humid.", "It's 21 degrees, 80 percent humid."),
+    ("$24.99 or $3 million, at 7:00 PM", "24 dollars and 99 cents or 3 million dollars, at 7 PM"), ("1,250,000 people", "1250000 people"),
+])
+def test_symbols_become_words(written, spoken):
+    assert for_speaking(written) == spoken
+
+
+def test_recognises_its_own_words():
+    assert is_echo("I can send that", "Sure, I can send that for you.") and not is_echo("no wait stop", "Sure, I can send that for you.")

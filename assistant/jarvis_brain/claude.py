@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import anthropic
 
+from .sentences import Sentences
+
 MAX_STEPS = 150
 BETAS = ["server-side-fallback-2026-07-01", "compact-2026-01-12"]
 
@@ -29,7 +31,7 @@ class ClaudeBrain:
         self._messages: list[dict] = []
         self._container = None
 
-    def _send(self):
+    def _send(self, tell=None):
         extra = {"container": self._container} if self._container else {}
         for attempt in range(3):
             try:
@@ -38,6 +40,13 @@ class ClaudeBrain:
                     thinking={"type": "adaptive"}, output_config={"effort": self._cfg.cloud_effort}, cache_control={"type": "ephemeral"},
                     context_management={"edits": [{"type": "compact_20260112"}]}, fallbacks="default", betas=BETAS, **extra,
                 ) as stream:
+                    if tell:
+                        sentences = Sentences()
+                        for text in stream.text_stream:
+                            for sentence in sentences.add(text):
+                                tell(sentence)
+                        for sentence in sentences.rest():
+                            tell(sentence)
                     return stream.get_final_message()
             except anthropic.APIError:
                 raise
@@ -45,9 +54,9 @@ class ClaudeBrain:
                 if attempt == 2:
                     raise BrainError("Claude kept sending a broken tool call. Try rephrasing.") from None
 
-    def _ask(self):
+    def _ask(self, tell=None):
         try:
-            return self._send()
+            return self._send(tell)
         except anthropic.AuthenticationError:
             raise BrainError("Claude rejected the API key. Check ANTHROPIC_API_KEY.") from None
         except anthropic.RateLimitError:
@@ -57,12 +66,15 @@ class ClaudeBrain:
         except anthropic.APIConnectionError:
             raise BrainError("I can't reach Claude. Is the internet working?") from None
 
-    def run(self, text: str) -> str:
+    def warm_up(self) -> None:
+        pass
+
+    def run(self, text: str, tell=None, on_tool=lambda name: None) -> str:
         """One owner turn. History only ever grows, which preserved thinking requires."""
         start, acted = len(self._messages), False
         self._messages.append({"role": "user", "content": text})
         for _ in range(MAX_STEPS):
-            response = self._ask()
+            response = self._ask(tell)
             if getattr(response, "container", None):
                 self._container = response.container.id
             if response.stop_reason == "refusal":
@@ -73,6 +85,12 @@ class ClaudeBrain:
                 raise BrainError("The answer was cut off, so I stopped before acting on it. Try a smaller step, or /new.")
             self._messages.append({"role": "assistant", "content": response.content})
             if response.stop_reason == "tool_use":
+                if tell and not tell(""):  # the owner has moved on, but every tool call needs an answer
+                    self._messages.append({"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": b.id, "content": "Not executed: the owner interrupted.", "is_error": True,
+                         **({"toolset_name": b.toolset_name} if getattr(b, "toolset_name", None) else {})} for b in response.content if b.type == "tool_use"]})
+                    return "\n".join(b.text for b in response.content if b.type == "text").strip()
+                on_tool(next(b.name for b in response.content if b.type == "tool_use"))
                 self._messages.append({"role": "user", "content": self._run_tools(response.content)})
                 acted = True
             elif response.stop_reason != "pause_turn":

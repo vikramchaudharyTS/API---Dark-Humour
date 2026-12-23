@@ -1,5 +1,6 @@
 """The Windows app's logic, with stand-ins for the microphone, speakers and icon."""
 
+import hashlib
 import http.server
 import json
 import threading
@@ -8,42 +9,63 @@ import urllib.error
 import urllib.request
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 pytest.importorskip("onnxruntime")
 
 from conftest import PIN, free_port  # noqa: E402
+from jarvis_common.fetch import Part, fetch  # noqa: E402
 from jarvis_gate.store import Store  # noqa: E402
+from jarvis_voice.pocket import tidy  # noqa: E402
+from jarvis_voice.sound import Player  # noqa: E402
+from jarvis_voice.talk import Talk  # noqa: E402
 from jarvis_windows import setup, win  # noqa: E402
 from jarvis_windows.desktop import Desktop  # noqa: E402
-from jarvis_windows.model import Model  # noqa: E402
+from jarvis_windows.model import Model, Step  # noqa: E402
 
 
-class Said(list):
-    say = list.append
+class Quiet:
+    """No microphone and no speakers, but everything in between."""
 
-    def hush(self):
-        self.append("(hush)")
+    def __init__(self):
+        self.player, self.muted, self.level = Player(), threading.Event(), 0.0
+        self.said = []
+
+    def speakers(self, on): pass
+
+    def __iter__(self):
+        return iter(())
 
 
 @pytest.fixture
 def desktop(config, monkeypatch):
-    config.dashboard_port, opened = free_port(), []
+    config.dashboard_port = free_port()
     config.bot_token = ""  # or it would really call Telegram
     config.data_dir.mkdir()
-    monkeypatch.setattr(win, "open_panel", opened.append)
-    made = Desktop(config, Store(config.data_dir / "gate.db"), SimpleNamespace(mode="cloud"), SimpleNamespace(muted=threading.Event(), drop=lambda: None),
-                   str, Said(), SimpleNamespace(play=lambda name: None))
-    made.opened = opened
+    room = Quiet()
+    monkeypatch.setattr(win, "starts_at_login", lambda: True)
+
+    def voice(text):
+        room.said.append(text)
+        yield np.zeros(2400, np.float32)
+    made = Desktop(config, Store(config.data_dir / "gate.db"), SimpleNamespace(mode="cloud"), room, lambda sound: "", voice)
+    made.window = SimpleNamespace(shown=[], visible=False, show=lambda: made.window.shown.append(1))
+    made.talk = Talk(lambda sound: "", made.mouth, made._heard)
+    made.said = room.said
     return made
 
 
-def post(desktop, path, **body):
-    request = urllib.request.Request(f"http://127.0.0.1:{desktop.cfg.dashboard_port}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+def post(desktop, path, cookie="", **body):
+    request = urllib.request.Request(f"http://127.0.0.1:{desktop.cfg.dashboard_port}{path}", json.dumps(body).encode(), {"Content-Type": "application/json", "Cookie": cookie})
     try:
         return urllib.request.urlopen(request).status
     except urllib.error.HTTPError as err:
         return err.code
+
+
+def enter(desktop):
+    return "jarvis=" + desktop.panel.enter(desktop.url().split("key=")[1])
 
 
 def soon(check):
@@ -66,42 +88,104 @@ def test_only_the_app_can_choose_the_first_pin(desktop):
 
 
 def test_what_you_say_reaches_jarvis_and_the_answer_is_spoken(desktop):
-    desktop._heard("Open the garage")
+    desktop._heard("Open the garage", False)
     event = desktop.gate.next_event(1)
-    assert (event["kind"], event["text"], event["via"]) == ("owner_message", "Open the garage", "voice")
-    desktop.gate.say("Done.")
-    assert soon(lambda: "Done." in desktop.mouth)
-    desktop.gate.owner_said("typed", "dashboard")
-    desktop.gate.say("Only on screen.")
-    time.sleep(0.2)
-    assert "Only on screen." not in desktop.mouth
+    assert (event["kind"], event["text"], event["via"], event["turn"]) == ("owner_message", "Open the garage", "voice", 0)
+    assert desktop.live()["state"] == "thinking" and desktop.live()["you"][0] == "Open the garage"
+    assert desktop.gate.part("Done.", 0)
+    desktop.gate.say("Done.", spoken=True)
+    assert soon(lambda: desktop.said) and soon(lambda: not desktop._waiting) and desktop.said == ["Done."]
+    desktop.gate.say("New message from Ali.")  # not spoken yet
+    assert soon(lambda: desktop.said == ["Done.", "New message from Ali."])
+
+
+def test_typed_questions_are_answered_out_loud_too(desktop):
+    desktop.gate.pin.set(PIN)
+    cookie = enter(desktop)
+    assert post(desktop, "/api/chat", cookie, text="Hi") == 200 and desktop.live()["state"] == "thinking"
+    assert desktop.gate.part("Hello.", desktop.gate.turn) and soon(lambda: desktop.said == ["Hello."])
+    assert post(desktop, "/api/talk", cookie, do="speak") == 200 and not desktop.speaks
+    desktop.gate.part("Quietly.", desktop.gate.turn)
+    time.sleep(0.1)
+    assert desktop.said == ["Hello."]
+
+
+def test_interrupting_stops_the_old_answer(desktop):
+    desktop._heard("Tell me a long story", False)
+    assert desktop.gate.part("Once upon a time.", 0)
+    desktop._heard("No, a short one", True)
+    assert not desktop.gate.part("There was a king.", 0) and desktop.gate.part("Fine.", 1)
 
 
 def test_permission_is_asked_on_screen_and_never_taken_by_voice(desktop):
     desktop.gate.pin.set(PIN)
-    desktop._heard("Tell Ali I'm coming")
+    desktop._heard("Tell Ali I'm coming", False)
     request_id = desktop.gate.request("telegram.send", {"chat_id": 101, "text": "Coming"}, wait=0)["id"]
-    assert soon(lambda: desktop.opened) and any("permission" in t for t in desktop.mouth)
+    assert soon(lambda: desktop.window.shown) and soon(lambda: any("permission" in t for t in desktop.said))
     for words in ("yes", "approve", "I approve", "yes send it", PIN):
-        desktop._heard(words)
+        desktop._heard(words, False)
+    assert desktop.gate.get(request_id)["status"] == "pending"
+    cookie = enter(desktop)  # the window signs in by itself, but that is not a permission
+    assert post(desktop, "/api/decide", cookie, id=request_id, approve=True) == 409
     assert desktop.gate.get(request_id)["status"] == "pending"
 
 
+def test_only_the_apps_own_window_gets_in_without_the_pin(desktop):
+    desktop.gate.pin.set(PIN)
+    assert post(desktop, "/api/enter", key="") == 409 and post(desktop, "/api/enter", key="guess") == 409
+    key = desktop.url().split("key=")[1]
+    assert post(desktop, "/api/enter", key=key) == 200
+    assert post(desktop, "/api/enter", key=key) == 409  # only once
+    assert post(desktop, "/api/talk", do="mic") == 401
+
+
+def test_what_happens_is_shown_live(desktop):
+    desktop.gate.pin.set(PIN)
+    request = urllib.request.Request(f"http://127.0.0.1:{desktop.cfg.dashboard_port}/api/live", headers={"Cookie": enter(desktop)})
+    with urllib.request.urlopen(request, timeout=5) as lines:
+        assert json.loads(lines.readline()[6:])["state"] == "asleep"
+        lines.readline()
+        desktop._heard("Hello", False)
+        assert json.loads(lines.readline()[6:])["state"] == "thinking"
+
+
 def test_stop_words(desktop):
-    desktop._heard("Never mind.")
+    desktop._heard("Never mind.", False)
     assert desktop.gate.next_event(0) is None and not desktop.gate.paused
-    desktop._heard("Stop everything!")
-    assert desktop.gate.paused
-    desktop._heard("Open Chrome")
-    assert "stopped" in desktop.mouth[-1]
+    desktop.talk.start()
+    desktop._heard("That's all, thanks.", False)
+    assert desktop.live()["state"] in ("speaking", "asleep") and not desktop.talk.awake
+    desktop._heard("Stop everything!", False)
+    assert desktop.gate.paused and desktop.live()["state"] == "stopped"
+    desktop._heard("Open Chrome", False)
+    assert soon(lambda: "I'm stopped." in desktop.said)
 
 
-def test_it_listens_again_after_asking_you_something(desktop):
-    desktop._heard("Send a message")
-    desktop._finished_speaking("Sure.")
-    assert not desktop._now.is_set()
-    desktop._finished_speaking("Who should get it?")
-    assert desktop._now.is_set()
+def test_first_words(desktop):
+    desktop._first_words()
+    assert not desktop.said  # no PIN yet
+    desktop.gate.pin.set(PIN)
+    desktop.steps[0].ready = True
+    desktop._first_words(), desktop._first_words()
+    assert soon(lambda: "This is my voice." in desktop.said) and desktop.said.count("This is my voice.") == 1
+    desktop.steps[1].ready = True
+    desktop._first_words(), desktop._first_words()
+    assert desktop.gate.next_event(1)["kind"] == "hello" and desktop.gate.next_event(0) is None
+
+
+def test_the_microphone_closes_when_you_switch_it_off(desktop):
+    desktop.set_listening(False)
+    assert desktop.room.muted.is_set() and desktop.live()["state"] == "off"
+    desktop.talk_now()  # but the button in the window still starts a conversation
+    desktop._mute_if_wanted()
+    assert not desktop.room.muted.is_set() and desktop.live()["state"] == "listening"
+
+
+def test_it_says_so_while_the_brain_is_downloading(desktop):
+    desktop.steps.append(Step("Brain", done=43, total=100))
+    desktop.model = SimpleNamespace(ready=threading.Event())
+    desktop._heard("What's the weather?", False)
+    assert soon(lambda: "It's at 43 percent." in desktop.said) and desktop.gate.next_event(0) is None
 
 
 def test_model_is_downloaded_once():
@@ -126,12 +210,44 @@ def test_model_is_downloaded_once():
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ollama)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    shown = []
-    model = Model(SimpleNamespace(local_url=f"http://127.0.0.1:{server.server_address[1]}", local_model="tiny:1b", local_context=4096), shown.append)
+    step = Step("Brain")
+    model = Model(SimpleNamespace(local_url=f"http://127.0.0.1:{server.server_address[1]}", local_model="tiny:1b"), step, None)
     model.prepare()
     model.prepare()
-    assert asked == [{"model": "tiny:1b"}] and model.ready.is_set()
-    assert "Downloading the language model tiny:1b, 43% of 2.0 GB" in shown and shown[-1] == ""
+    assert asked == [{"model": "tiny:1b"}] and model.ready.is_set() and step.ready
+    assert (step.done, step.total) == (860_000_000, 2_000_000_000)
+
+
+def test_downloads_continue_and_are_checked(tmp_path):
+    data, seen = bytes(range(256)) * 4000, []
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("Range"))
+            start = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+            self.send_response(206 if start else 200)
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            self.wfile.write(data[start:start + 300_000] if len(seen) == 1 else data[start:])  # the first time, the line drops
+        log_message = lambda *a: None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    part = Part(f"http://127.0.0.1:{server.server_address[1]}/x", "sub/x.bin", len(data), hashlib.sha256(data).hexdigest())
+    steps = []
+    assert fetch(part, tmp_path, steps.append).read_bytes() == data and steps[-1] == len(data)
+    assert seen[0] is None and seen[1].startswith("bytes=") and len(seen) == 2
+    fetch(part, tmp_path)
+    assert len(seen) == 2  # it is here already
+    (tmp_path / "sub/x.bin").unlink()
+    (tmp_path / "sub/x.bin.part").write_bytes(b"x" * len(data))  # something else entirely
+    assert fetch(part, tmp_path).read_bytes() == data
+
+
+def test_silence_around_a_sentence_is_cut():
+    quiet, loud = np.zeros(7200, np.float32), np.full(2400, 0.2, np.float32)
+    pieces = list(tidy(np.array_split(np.concatenate([quiet, loud, quiet, loud, quiet, quiet]), 18), 2))
+    sound = np.concatenate(pieces)
+    assert abs(len(sound) - (960 + 2400 + 7200 + 2400 + 5760)) < 10 and 0.36 < sound.max() < 0.4 and list(tidy([quiet])) == []
 
 
 def test_model_choice_fits_the_graphics_card():

@@ -16,7 +16,7 @@ ShowInstDetails show
 !define MUI_ICON "${FILES}\jarvis.ico"
 !define MUI_UNICON "${FILES}\jarvis.ico"
 !define MUI_WELCOMEPAGE_TITLE "Install Jarvis"
-!define MUI_WELCOMEPAGE_TEXT "Jarvis listens for $\"Hey Jarvis$\" and does its thinking on this PC.$\r$\n$\r$\nThis needs an internet connection once. It downloads about 200 MB now. When Jarvis starts for the first time, it also downloads speech recognition (about 500 MB), Ollama (the program that runs language models) and a language model for your graphics card (3 to 17 GB).$\r$\n$\r$\nJarvis starts with Windows and keeps the microphone on. You can switch both off from its icon near the clock."
+!define MUI_WELCOMEPAGE_TEXT "Talk to it like you would to a person. It listens, thinks and speaks on this PC.$\r$\n$\r$\nThis downloads about 250 MB now. After that, Jarvis fetches its voice, its hearing and its brain: 6 to 20 GB, depending on your graphics card. Its window shows how far it is, and it says hello when it is ready.$\r$\n$\r$\nInstalling over an older version keeps your PIN and settings. Jarvis starts with Windows and listens for $\"Hey Jarvis$\". You can switch both off in its settings."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Jarvis is installed"
@@ -38,7 +38,7 @@ FunctionEnd
   nsExec::Exec 'schtasks /End /TN "Jarvis\Brain"'
   Pop $0
   ; Sysnative: the 64-bit PowerShell. The 32-bit one can't see where 64-bit programs are running from.
-  nsExec::Exec `"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\python\*' } | Stop-Process -Force"`
+  nsExec::Exec `"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "Get-Process python, pythonw, pocket-tts -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force"`
   Pop $0
   Sleep 1500
 !macroend
@@ -77,7 +77,7 @@ Section
   File /r "${FILES}\*"
   !insertmacro STEP "Preparing Python" '${PY} -m ensurepip'
   !insertmacro STEP "Adding the parts that came with the installer" '${PY} -m pip install --no-index --no-deps --no-compile --disable-pip-version-check --find-links "$INSTDIR\wheels" -r "$INSTDIR\bundled.txt"'
-  !insertmacro STEP "Downloading the other parts (about 200 MB)" '${PY} -m pip install --no-deps --no-compile --require-hashes --only-binary :all: --disable-pip-version-check --no-cache-dir --progress-bar off -r "$INSTDIR\requirements.lock"'
+  !insertmacro STEP "Downloading the other parts (about 250 MB)" '${PY} -m pip install --no-deps --no-compile --require-hashes --only-binary :all: --disable-pip-version-check --no-cache-dir --progress-bar off -r "$INSTDIR\requirements.lock"'
   DetailPrint "Making it start faster"
   nsExec::Exec '${PY} -m compileall -q -j 0 "$INSTDIR\python\Lib" "$INSTDIR\app"'
   Pop $0

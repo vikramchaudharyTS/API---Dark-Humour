@@ -11,3 +11,4 @@ brain.env
 client_secret*.json
 youtube_token.json
 dist/
+/bin/

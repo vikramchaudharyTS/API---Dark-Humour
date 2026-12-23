@@ -31,7 +31,10 @@ class Dashboard:
         self._sessions: dict[str, float] = {}
         self.status: dict[str, str] = {}  # what the desktop app is doing, e.g. listening or downloading
         self.setup_code = ""  # proves that the page choosing the first PIN was opened by the desktop app
-        self.last_seen = 0.0
+        self._key, self._key_until = "", 0.0
+        self.session_hours = SESSION_HOURS
+        # filled in by the desktop app
+        self.live = self.details = self.on_typed = self.control = None
         self.hosts = {f"127.0.0.1:{self.config.dashboard_port}", f"localhost:{self.config.dashboard_port}", *self.config.dashboard_hosts}
 
     def start(self) -> ThreadingHTTPServer:
@@ -50,16 +53,29 @@ class Dashboard:
         self.gate.pin.set(pin)
         self.gate.store.audit("pin_set")
         self.setup_code = ""
-        return self.login(pin)
+        return self._session()
 
     def login(self, pin: str) -> str:
         if not self.gate.pin.check(pin):
             locked = self.gate.pin.locked_for()
             raise Refused(f"Too many wrong PINs. Try again in {locked // 60 + 1} min." if locked else "Wrong PIN.")
-        token = secrets.token_urlsafe(32)
-        now = time.time()
-        self._sessions = {t: e for t, e in self._sessions.items() if e > now} | {token: now + SESSION_HOURS * 3600}
+        return self._session()
+
+    def _session(self) -> str:
+        token, now = secrets.token_urlsafe(32), time.time()
+        self._sessions = {t: e for t, e in self._sessions.items() if e > now} | {token: now + self.session_hours * 3600}
         return token
+
+    def new_key(self) -> str:
+        """Lets the app's own window in without the PIN: works once, within a minute. Approving still needs the PIN."""
+        self._key, self._key_until = secrets.token_urlsafe(24), time.time() + 60
+        return self._key
+
+    def enter(self, key: str) -> str:
+        expected, self._key = self._key, ""
+        if not expected or time.time() > self._key_until or not hmac.compare_digest(key.encode(), expected.encode()):
+            raise Refused("Open Jarvis from its icon near the clock and try again.")
+        return self._session()
 
     def signed_in(self, token: str) -> bool:
         return any(hmac.compare_digest(token, known) and expires > time.time() for known, expires in list(self._sessions.items()))
@@ -67,7 +83,6 @@ class Dashboard:
     def state(self, since: int) -> dict:
         gate = self.gate
         gate.expire()
-        self.last_seen = time.time()
         pending = []
         for row in gate.pending():
             rule = RULES[row["action"]]
@@ -79,6 +94,7 @@ class Dashboard:
             "pending": pending, "grants": gate.grants(), "paused": gate.paused, "problems": self.problems,
             "mode": self.config.mode, "status": [text for text in self.status.values() if text], "demo": self.config.demo,
             "audit": gate.store.query("SELECT seq,ts,event,data FROM audit ORDER BY seq DESC LIMIT 60"),
+            **(self.details() if self.details else {}),
         }
 
     def post(self, path: str, body: dict) -> dict:
@@ -86,6 +102,8 @@ class Dashboard:
         if path == "/api/chat":
             text = str(body["text"]).strip()[:20_000]
             if text:
+                if self.on_typed:
+                    self.on_typed()
                 gate.owner_said(text, "dashboard")
             return {"message": ""}
         if path == "/api/decide":
@@ -99,6 +117,9 @@ class Dashboard:
         if path == "/api/resume":
             gate.resume(str(body.get("pin", "")))
             return {"message": "Running again."}
+        if path == "/api/talk" and self.control:
+            self.control(str(body["do"]), body)
+            return {"message": ""}
         raise KeyError(path)
 
 
@@ -118,7 +139,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
         if cookie:
-            self.send_header("Set-Cookie", f"jarvis={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_HOURS * 3600}")
+            self.send_header("Set-Cookie", f"jarvis={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={self.panel.session_hours * 3600}")
         self.end_headers()
         self.wfile.write(data)
 
@@ -143,12 +164,37 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/":
             return self._reply(200, PAGE.read_bytes())
-        if url.path != "/api/state":
+        if url.path not in ("/api/state", "/api/live"):
             return self._reply(404, {"error": "not found"})
         if not self.panel.signed_in(self._token()):
             return self._reply(401, {"error": "sign in", "setup": not self.panel.gate.pin.is_set()})
+        if url.path == "/api/live":
+            return self._live()
         since = parse_qs(url.query).get("since", ["0"])[0]
         self._reply(200, self.panel.state(int(since) if since.isdigit() else 0))
+
+    def _live(self) -> None:
+        """What is happening, as it happens: state, loudness and words. Sends only what changed."""
+        self.close_connection = True
+        if not self.panel.live:
+            return self._reply(404, {"error": "no voice here"})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        last, sent = {}, 0.0
+        try:
+            while self.panel.signed_in(self._token()):
+                now = self.panel.live()
+                change = {key: value for key, value in now.items() if last.get(key) != value}
+                if change or time.monotonic() - sent > 10:
+                    self.wfile.write(f"data: {json.dumps(change)}\n\n".encode())
+                    self.wfile.flush()
+                    last, sent = now, time.monotonic()
+                time.sleep(0.04)
+        except OSError:  # the window was closed
+            pass
 
     def do_POST(self) -> None:
         self.close_connection = True
@@ -163,6 +209,8 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError("expected an object")
             if self.path == "/api/login":
                 return self._reply(200, {"message": "ok"}, self.panel.login(str(body.get("pin", ""))))
+            if self.path == "/api/enter":
+                return self._reply(200, {"message": "ok"}, self.panel.enter(str(body.get("key", ""))))
             if self.path == "/api/setup":
                 return self._reply(200, {"message": "ok"}, self.panel.first_pin(str(body.get("code", "")), str(body.get("pin", ""))))
             if not self.panel.signed_in(self._token()):
