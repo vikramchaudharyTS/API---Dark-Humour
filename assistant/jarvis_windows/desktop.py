@@ -19,10 +19,25 @@ from jarvis_voice.talk import Talk
 from . import win
 from .model import Model, Step
 
-HUSH = {"stop", "stop talking", "stop it", "be quiet", "quiet", "shut up", "never mind", "nevermind", "cancel", "enough", "thats enough", "wait", "hold on", "nothing"}
-BYE = {"bye", "goodbye", "good bye", "bye bye", "thats all", "that is all", "thats it", "go to sleep", "see you", "see you later", "talk later", "thats all thanks", "thats all thank you"}
-THANKS = {"thanks", "thank you", "thank you so much", "thanks a lot", "cheers", "great thanks", "ok thanks", "okay thanks", "okay thank you", "ok thank you"}
-STOP_ALL = re.compile(r"(emergency stop|stop everything|stop jarvis|shut down everything)")
+# Short things you say that don't need any thinking. Each may be mixed with "okay", "Jarvis" and the like.
+_FILLER = r"ok|okay|alright|all right|great|perfect|cool|nice|good|well|and|then|yes|yeah|no|nope|please|hey|jarvis"
+_HUSH = r"stop(?: it| talking| that)?|be quiet|quiet|shut up|never ?mind|cancel(?: that)?|(?:thats )?enough|wait|hold on|nothing"
+_THANKS = r"thanks(?: a lot| so much)?|thank you(?: so much| very much)?|cheers"
+_BYE = r"bye(?: bye)?|good ?bye|good ?night|(?:thats|that is|thatll be) (?:all|it)(?: for (?:now|today))?|go (?:back )?to sleep|see you(?: later| soon| tomorrow)?|talk (?:to you )?(?:later|soon)|nothing else"
+
+
+def _only(what: str, with_: str = _FILLER) -> re.Pattern:
+    return re.compile(rf"(?:(?:{with_}) )*(?:{what})(?: (?:{with_}|{what}))*")
+
+
+HUSH, THANKS, BYE = _only(_HUSH), _only(_THANKS), _only(_BYE, f"{_FILLER}|{_THANKS}")
+STOP_ALL = _only("emergency stop|(?:stop|shut down) everything")
+
+
+def plain(text: str) -> str:
+    return " ".join(re.sub(r"[^\w ]", "", text).casefold().split())
+
+
 TRY = "Hello. This is how I sound. If you like it, I'll keep it."
 
 
@@ -193,22 +208,22 @@ class Desktop:
     def _heard(self, text: str, interrupted: bool) -> None:
         self._you = (text, self._you[1] + 1)
         self._last_talk = time.monotonic()
-        plain = re.sub(r"[^\w ]", "", text).strip().casefold()
+        words = plain(text)
         if interrupted or self._waiting:
             self.gate.interrupt()
         self._waiting = False
-        if STOP_ALL.fullmatch(plain):
+        if STOP_ALL.fullmatch(words):
             self.gate.stop("voice")
             self.say("Stopped. Nothing runs until you type your PIN.")
-        elif plain in HUSH:
+        elif HUSH.fullmatch(words):
             self.talk.answered() if self.talk else None
-        elif plain in BYE:
+        elif BYE.fullmatch(words):
             self.say(random.choice(("Talk soon.", "See you.", "Bye for now.")))
             if self.talk:
                 self.talk.answered()
                 self.talk.sleep()
-        elif plain in THANKS:
-            self.say(random.choice(("Any time.", "You're welcome.", "Of course.")))
+        elif THANKS.fullmatch(words):
+            self.say("Okay." if words.startswith("no") else random.choice(("Any time.", "You're welcome.", "Of course.")))
             self.talk.answered() if self.talk else None
         elif self._can_answer():
             self._waiting = True

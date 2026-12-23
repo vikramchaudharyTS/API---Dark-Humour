@@ -10,6 +10,7 @@ from __future__ import annotations
 import queue
 import re
 import threading
+import time
 import traceback
 from collections import deque
 
@@ -20,6 +21,10 @@ from .wake import BLOCK, RATE, Speech, WakeWord
 SECOND = RATE / BLOCK  # blocks per second
 WAKE = re.compile(r"\W*(?:(?:hey|hi|hello|ok|okay|yo|a|hej|hé)\W+)?(?:jarvis|jarvi|javis|travis|jervis|garvis|charvis)\b\W*", re.IGNORECASE)
 NODS = {"mm", "mhm", "mmhmm", "mm hmm", "hmm", "uh huh", "uhhuh", "wow", "ha", "haha", "um", "uh", "oh", "ah"}  # you listening, not interrupting
+
+
+# With one of these at the end, and no full stop heard, you are looking for the next word.
+UNFINISHED = re.compile(r".*(?:,|…|\.\.\.|\b(?:an?|the|to|of|for|with|and|or|but|so|because|if|when|than|as|at|by|from|into|about|my|your|his|her|our|their|um|uh|like))", re.IGNORECASE | re.DOTALL)
 
 
 def without_wake_word(text: str) -> str:
@@ -113,15 +118,16 @@ class Talk:
             self.mouth.player.duck()
         needed = 3 if self.mouth.player.total > 3 else 5  # the echo canceller needs a moment to learn the room
         if sum(s > 0.5 for s in self._scores) >= needed:
-            self.mouth.player.paused = True
             self._begin(over=True)
+            self.mouth.player.paused = True
 
     def _begin(self, named: bool = False, over: bool = False) -> None:
         self._recording = list(self._before)[-(15 if named else 8):]
         self._named, self._over, self._expected = named, over, self.expecting
         self._talked, self._quiet = 0 if named else 2, 0
         self._again = False
-        if not over and self._last_sound is not None and self._time - self._ended < 2.5 and self.expecting:
+        thinking = self.expecting and (not over or self.mouth.player.paused)  # paused: it is still working out what you said
+        if thinking and self._last_sound is not None and self._time - self._ended < 2.5:
             self._recording = [self._last_sound, *self._recording]  # you weren't finished after all
             self._again = True
         self._before.clear()
@@ -154,6 +160,13 @@ class Talk:
             self._speech.reset()
             self._jobs.put((self._number, sound, self._named, self._over, self._again, self._expected))
 
+    def _goes_on(self, number: int) -> bool:
+        """You seem to be looking for a word: a little more patience than usual."""
+        began, more = time.monotonic(), lambda: self._recording is not None or number != self._number
+        while not more() and self._time - self._ended < 1.6 and time.monotonic() - began < 3:
+            time.sleep(0.02)
+        return more() and self._again
+
     # --- in its own thread, because it takes a moment --------------------------------------------
     def _understand(self) -> None:
         while True:
@@ -162,6 +175,8 @@ class Talk:
                 text = without_wake_word(self._transcribe(sound))
                 if self._again and (self._recording is not None or number != self._number):
                     continue  # you went on talking, so a longer version is on its way
+                if UNFINISHED.fullmatch(text) and self._goes_on(number):
+                    continue
                 words = _words(text)
                 if not words or over and (" ".join(words) in NODS or is_echo(text, self.mouth.saying())):
                     self.mouth.player.paused = False

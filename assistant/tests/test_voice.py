@@ -137,6 +137,25 @@ def test_a_pause_in_the_middle_is_not_the_end(talk, say):
     assert len(talk.happened) == 1 and talk.heard[0] > 2
 
 
+@pytest.mark.parametrize("busy", [False, True])
+def test_looking_for_a_word_is_not_the_end(talk, say, busy):
+    talk._turn = lambda sound: 0.9  # sure that you're finished, every time
+    talk._transcribe = lambda sound: talk.heard.append(len(sound) / RATE) or ("Send a message to" if len(talk.heard) == 1 else "Send a message to my brother.")
+    talk.happened.append("start")
+    talk.start()
+    if busy:
+        speak(talk, "This is a very long answer. " * 20)
+    talk.play([*say("Please send a message to", after=0.9), *say("my brother in London.", before=0.1, after=1)])
+    assert talk.happened == ["start", ("Send a message to my brother.", True)] and talk.heard[1] > talk.heard[0] + 1
+
+
+def test_an_unfinished_question_is_answered_in_the_end(talk, say):
+    talk.words[0] = "What do you mean by"
+    talk.start()
+    talk.play(say("What do you mean by", after=3))
+    assert talk.happened == [("What do you mean by", False)]
+
+
 def test_going_on_after_the_end_makes_it_one_question(talk, say):
     talk.start()
     talk.play([*say("What is the weather in London?", after=1.2), *say("and in Paris?", before=0.1, after=1.5)])

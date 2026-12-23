@@ -275,3 +275,14 @@ def test_settings_the_installer_writes_can_be_read(tmp_path, monkeypatch):
     source = gate.Config(data_dir=tmp_path).code_dir / "config/gate.windows.toml"
     (tmp_path / "gate.toml").write_bytes(source.read_bytes())
     assert gate.load(tmp_path).mode == "locked"
+
+
+@pytest.mark.parametrize("said,kind", [
+    ("That's all, thanks. Goodbye.", "BYE"), ("Okay, good night Jarvis.", "BYE"), ("Bye bye!", "BYE"), ("No, that's it for now, thank you.", "BYE"),
+    ("Stop, Jarvis!", "HUSH"), ("Stop. Stop!", "HUSH"), ("No wait, hold on", "HUSH"), ("Okay, thank you so much.", "THANKS"), ("Stop everything!", "STOP_ALL"),
+    ("Stop the music", ""), ("Wait for the bus", ""), ("Thanks, what about tomorrow?", ""), ("Say goodbye to Ali", ""), ("Good.", ""), ("What does good night mean?", ""),
+])
+def test_short_remarks(said, kind):
+    from jarvis_windows import desktop
+
+    assert [name for name in ("STOP_ALL", "HUSH", "BYE", "THANKS") if getattr(desktop, name).fullmatch(desktop.plain(said))][:1] == ([kind] if kind else [])

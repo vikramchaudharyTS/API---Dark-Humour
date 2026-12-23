@@ -21,7 +21,7 @@ import sounddevice  # noqa: E402
 from jarvis_gate.config import Config  # noqa: E402
 from jarvis_gate.pin import Pin  # noqa: E402
 from jarvis_gate.store import Store  # noqa: E402
-from jarvis_voice.sound import OUT, Upsampler  # noqa: E402
+from jarvis_voice.sound import Upsampler  # noqa: E402
 from jarvis_windows import win  # noqa: E402
 from jarvis_windows.desktop import Desktop  # noqa: E402
 
