@@ -42,7 +42,7 @@ def start(config: Config, store: Store):
 
 def _warm(apps: Computer) -> None:
     try:
-        apps.installed()  # so opening the first app is quick
+        apps.installed(fresh=True)  # so opening the first app is quick
     except Exception as err:
         print(f"couldn't list the apps yet: {err}")
 

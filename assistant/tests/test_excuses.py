@@ -1,6 +1,6 @@
 import pytest
 
-from jarvis_brain.excuses import excuse, promise
+from jarvis_brain.excuses import excuse, look_up, promise
 
 
 @pytest.mark.parametrize("said", [  # all of these he really said
@@ -41,3 +41,11 @@ def test_normal_talk_is_left_alone(said):
 ])
 def test_promises_without_doing(said, yes):
     assert promise(said) is yes
+
+
+@pytest.mark.parametrize("question,yes", [
+    ("What is the newest version of Python?", True), ("Could you tell me some interesting facts about Red Bull?", True), ("Tell me an interesting story about Red Bull", True), ("Who won the match yesterday?", True), ("What's the price of Bitcoin?", True),
+    ("What's the latest file I downloaded?", False), ("How are you?", False), ("Open Netflix in Chrome", False), ("Tell me about yourself", False), ("What is this on my screen?", False), ("Which is the newest chart in my downloads folder?", False), ("What day is it today?", False),
+])
+def test_questions_to_look_up(question, yes):
+    assert bool(look_up(question)) is yes

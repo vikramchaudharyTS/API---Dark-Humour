@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import platform
 import random
 import re
 import secrets
@@ -9,6 +11,7 @@ import threading
 import time
 import traceback
 from dataclasses import asdict
+from pathlib import Path
 
 from jarvis_gate.app import start as start_gate
 from jarvis_voice.mouth import Mouth
@@ -76,7 +79,7 @@ class Desktop:
         code.unlink(missing_ok=True)  # written by the first version
         if not self.gate.pin.is_set():
             self.panel.setup_code = secrets.token_urlsafe(24)
-        self.panel.live, self.panel.control, self.panel.details = self.live, self.control, self.details
+        self.panel.live, self.panel.control, self.panel.details, self.panel.report = self.live, self.control, self.details, self.report
         self.panel.on_typed, self.panel.session_hours = self._typed, 24 * 365  # the window stays signed in until Jarvis stops
         self.gate.on_part.append(self._part)
         self.gate.on_say.append(self._heard_from_jarvis)
@@ -103,6 +106,23 @@ class Desktop:
     def initiative(self) -> bool:
         """Whether he may speak up on his own when you're around and it's quiet."""
         return self.store.get("initiative", "1") == "1"
+
+    def report(self) -> str:
+        """What the owner can copy when something doesn't work. Nothing they said is in it."""
+        folder, lines = self.cfg.data_dir, [f"Jarvis on {platform.platform()}, {os.cpu_count()} cores"]
+        if self.model:
+            lines.append(f"Brain: {self.model.name}, {self.model.card or 'no graphics card found'}, {self.model.speed} words a second, {'ready' if self.model.ready.is_set() else 'not ready'}")
+        lines += [f"{step.name}: {'ready' if step.ready else step.doing or 'waiting'} {step.problem}".rstrip() for step in self.steps]
+        lines.append(f"Screens and PC control: {'on' if self.cfg.screen_enabled else 'off'}. Webcam: {'on' if self.cfg.camera_enabled else 'off'}.")
+        for file, only in ((folder / "jarvis.log", ""), (folder / "model" / "brain-engine.log", r"error|fail|memory|device|Vulkan|per second|offload|model size")):
+            try:
+                with open(file, "rb") as log:
+                    log.seek(max(0, file.stat().st_size - 200_000))
+                    found = [line[:300] for line in log.read().decode("utf-8", "replace").splitlines() if not only or re.search(only, line, re.IGNORECASE)]
+                lines += [f"--- {file.name}", *found[-120:]]
+            except OSError:
+                pass
+        return "\n".join(lines).replace(str(Path.home()), "~")
 
     def details(self) -> dict:
         talk = {"listen": self.listens, "speak": self.speaks, "login": win.starts_at_login(), "voice": self._chosen_voice(),

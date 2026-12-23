@@ -9,7 +9,7 @@ import traceback
 from collections import deque
 from datetime import datetime
 
-from . import prompts
+from . import excuses, prompts
 from .claude import BrainError, ClaudeBrain, View
 from .config import DAYS
 from .gate_client import GateClient, GateDown
@@ -132,7 +132,7 @@ class Service:
                 spoken = prompts.SPOKEN if event.get("via") == "voice" else ""
                 view = self._view()
                 brain = self._private_brain if view else self.main  # what he sees stays with the local model, if there is one
-                reply = self._answer(brain, spoken + event["text"], event.get("turn"), view)
+                reply = self._answer(brain, spoken + event["text"] + (excuses.look_up(event["text"]) if "web.search" in self._actions else ""), event.get("turn"), view)
                 if reply.strip():
                     self.memory.talked(event["text"], reply)
                     self._last_words.append((event["text"], reply))

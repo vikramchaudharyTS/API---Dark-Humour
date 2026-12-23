@@ -175,7 +175,7 @@ class Talk:
     def _notice_interruption(self, score: float) -> None:
         if score > 0.3:
             self.mouth.player.duck()
-        needed = 5 if self.mouth.player.total > 3 else 6  # really talking, not a click or a cough; at first the echo canceller needs a moment to learn the room
+        needed = 3 if self.mouth.player.total > 3 else 5  # he only holds his breath until it's clear what it was; at first the echo canceller needs a moment to learn the room
         if sum(s > 0.5 for s in self._scores) >= needed:
             self._begin(over=True)
             self.mouth.player.paused = True

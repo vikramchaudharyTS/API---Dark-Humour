@@ -18,7 +18,7 @@ The brain can only send requests to the gate. There is no "approve" command on t
 | YouTube | Stats and analytics | Upload, schedule, edit titles (one approval per batch) |
 | Video | Transcribe, even out sound, cut silence, make captioned Shorts | |
 | Files | Read allowed folders, write in its workspace | Everything else, and moving to trash |
-| Computer | | Apps, links, Shortcuts, AppleScript, commands, mouse and keyboard |
+| Computer | Stop watching | Watch a screen or the webcam live, click, type and open things in any app (one PIN for up to 8 hours), commands, Shortcuts, AppleScript |
 | Android | | See the screen, tap, type, open apps |
 | iPhone | | Only through Apple Shortcuts you've made |
 | Web | Search, weather, open found pages | Open any other address |
@@ -33,7 +33,7 @@ The complete rule list is `jarvis_gate/policy.py`. Anything not on it is refused
 3. Wait for the downloads. The window shows how far they are: the voice (0.2 GB), the hearing (0.7 GB) and his brain — a language model that fits your graphics card (3 to 17 GB). The engine that runs it comes with the installer, so there's nothing else to set up. Jarvis says hello when it is ready.
 4. Talk.
 
-You say **"Hey Jarvis"** only to start. After that you just talk, like on the phone. It waits when you pause to think, and stops when you talk over it. After 30 quiet seconds (two minutes with the window open) it goes back to waiting for its name. Tapping the microphone in the window also starts a conversation.
+You say **"Hey Jarvis"** only to start. After that you just talk, like on the phone. It waits when you pause to think, and stops when you talk over it. A cough, noise or "yeah, okay" doesn't stop it. After 30 quiet seconds (two minutes with the window open) it goes back to waiting for its name. Tapping the microphone in the window also starts a conversation.
 
 | Say | What happens |
 |---|---|
@@ -45,12 +45,24 @@ You say **"Hey Jarvis"** only to start. After that you just talk, like on the ph
 
 The cross only hides the window. The icon near the clock (maybe behind the ^ arrow) opens it again; right-click it to quit. Under the two lines at the top right you find the conversation, everything Jarvis did, and the settings: eleven voices to try, "Hey Jarvis" on or off, speaking on or off, and whether he may speak up on his own when you're nearby and it's quiet.
 
-He can also see your screen and use the mouse and keyboard when you ask (settings `[screen]`), look through the webcam a picture at a time (`[camera]`, he asks each time), and read image files like screenshots in your Downloads. Turn any of these off in `gate.toml`.
+### His eyes and hands
+
+| Say | What happens |
+|---|---|
+| "Watch my main screen", "watch my second screen" | He sees it live, until you say "stop watching". A small orb in the top right corner of that screen shows it, and the picture he gets is in his window |
+| "Turn on the webcam", "how's my outfit?" | The same, through the webcam |
+| "Open Netflix in Chrome, pick my profile and resume Friends" | He opens it, looks what's there, clicks, and goes on until it plays. If it's already open in a tab, he goes to that tab |
+| "What's the latest thing I downloaded?", "sort this folder, newest first" | He looks in the folder, or in the File Explorer window you have open, in the order you see it |
+
+The first time he uses the PC he asks for your PIN once, and you choose for how long (up to 8 hours). Paying, ordering, sending, posting, deleting, installing and commands still ask every time, by the real name of the button under the mouse. Turn it all off with `[screen]` and `[camera]` in `gate.toml`.
+
+What he can't do: see a film in a protected player (Windows gives him a black picture there; the buttons work), or control programs that run as administrator.
 
 Good to know:
 - **A sleeping laptop can't hear you.** While plugged in, Jarvis stops it from falling asleep by itself, but closing the lid still does. Change that under *Control Panel > Power Options > Choose what closing the lid does*.
 - **Anyone in the room can talk to it**, also while the PC is locked. They can't approve anything, but they could have it read something out. Set `when_locked = false` to prevent that.
-- **Games:** the language model stays in the graphics card's memory for 15 minutes after the last answer. Voice and hearing use the processor.
+- **Speed:** he measures how fast his brain is on your graphics card and takes a smaller one if it doesn't fit or is slow. *Settings > This PC* shows which one it is and how fast. *Copy report* there gives you what went wrong, if something did.
+- **Games:** the language model stays in the graphics card's memory. Quit Jarvis if a game needs all of it. Voice and hearing use the processor.
 - Until it hears "Hey Jarvis", sound stays in memory for about a second and is then gone. Nothing is recorded. What it hears never leaves the PC; only what it looks up goes to the search engines.
 - **Languages:** it speaks English. It understands 25 European languages; for others, such as Hindi, set `language = "hi"` under `[voice]`.
 - **Internet search** asks several public search engines at once, without an account. If they all refuse for a while, Wikipedia and the news are left; a [Brave Search key](https://brave.com/search/api/) in `gate.toml` makes it more reliable.
@@ -97,7 +109,6 @@ For `hybrid` (the default) or `local` mode, get the engine once with `python -m 
 | `local` | The local model | Stay on your computer |
 
 Screenshots during screen or phone control, video transcripts and the output of commands you approve go to the main model in every mode.
-Screen control needs Claude, so it isn't available in `local` mode.
 
 ## Connect your real accounts
 
@@ -139,7 +150,7 @@ see its approval bot, or read your keys. One-tap approval turns itself off when 
 It doesn't:
 - **A yes is a yes.** An approved command, script or screen session can do whatever you can do. Read before approving, and don't approve what you don't understand.
 - **On Windows, an approved command can also reach the gate's own data**: your settings, logins and the stored permissions. It still can't change the code. On a Mac a sandbox blocks this. So never approve a command that mentions `JarvisGate`.
-- **Screen control is the riskiest switch.** During it, Jarvis can press anything on screen, including in apps where you're logged in. Keep it short.
+- **Screen control is the riskiest switch.** During it, Jarvis can press anything on screen, including in apps where you're logged in. Buttons that pay, send or delete ask again, but he goes by their names, and a badly named button can slip through.
 - **Don't save the PIN in a browser.** Autofill would fill it in for Jarvis too.
 - **Messages can try to trick it.** Treat a strange request as a warning sign, even if Jarvis explains it nicely.
 

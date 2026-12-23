@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
 import sys
 import time
@@ -300,7 +301,8 @@ class Desk:
                 every = service.ElementFromHandle(ctypes.c_void_p(window.handle)).FindAllBuildCache(4, service.CreatePropertyCondition(30003, 50019), ask)
                 found = [every.GetElement(i) for i in range(min(every.Length, 400))]
                 value = lambda element, number: element.GetCachedPropertyValue(number)
-                return [Thing("tab", " ".join((value(e, 30005) or "").split())[:300], tuple(round(v) for v in (r[0], r[1], r[0] + r[2], r[1] + r[3])), note="selected" if value(e, 30079) is True else "")
+                about = re.compile(r" - (?:Memory usage - .*|Audio (?:playing|muted)|Inactive tab.*|Part of group .*|Camera .*|Microphone .*|Network error|Crashed)$")  # Chrome adds these to the title
+                return [Thing("tab", about.sub("", " ".join((value(e, 30005) or "").split())[:300]), tuple(round(v) for v in (r[0], r[1], r[0] + r[2], r[1] + r[3])), note="selected" if value(e, 30079) is True else "")
                         for e in found for r in [value(e, 30001) or (0, 0, 0, 0)]]
             except (com_error, OSError, ValueError):
                 return []

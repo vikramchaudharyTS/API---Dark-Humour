@@ -140,7 +140,9 @@ body.asking #words,body.asking #dock,body.gated #words,body.gated #dock{opacity:
     <div class="line"><span>Listen for "Hey Jarvis"<small>Also when this window is closed</small></span><button class="switch" role="switch" id="s_listen" aria-label="Listen for Hey Jarvis"></button></div>
     <div class="line"><span>Speak out loud<small>Off: answers only on screen</small></span><button class="switch" role="switch" id="s_speak" aria-label="Speak out loud"></button></div>
     <div class="line"><span>Speak up on his own<small>Brings things up when you're nearby and it's quiet</small></span><button class="switch" role="switch" id="s_initiative" aria-label="Speak up on his own"></button></div>
-    <div class="line"><span id="brain" hidden></span></div>
+    <h3>This PC</h3>
+    <div class="line" id="brain" hidden><span></span></div>
+    <div class="line"><span>Something not working?<small>Copies what went wrong, so you can paste it to whoever helps</small></span><button class="quiet" id="report">Copy report</button></div>
     <div class="line"><span>Start with Windows</span><button class="switch" role="switch" id="s_login" aria-label="Start with Windows"></button></div>
   </div>
 </aside>
@@ -250,7 +252,7 @@ async function poll(){
     $('grants').replaceChildren(...s.grants.map(g=>{const r=make('div','line'),b=make('button','quiet','Remove');b.onclick=async()=>{await call('/api/revoke',{id:g.id});poll()};const t=make('span','',g.label);t.append(make('small','',`Until ${new Date(g.expires*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'})}, used ${g.uses} times`));r.append(t,b);return r}));
     $('audit').replaceChildren(...s.audit.map(auditRow));
     settings(s);eyes(s.eyes);ready(s.parts||[]);
-    const b=s.brain;$('brain').hidden=!b;if(b)$('brain').textContent=`Brain: ${b.name} on ${b.card||'the processor (no graphics card found)'}${b.speed?`, about ${Math.round(b.speed)} words a second`:''}`;
+    const b=s.brain;$('brain').hidden=!b;if(b)$('brain').firstElementChild.textContent=`Brain: ${b.name} on ${b.card||'the processor (no graphics card found)'}${b.speed?`, about ${Math.round(b.speed)} words a second`:''}`;
     if(!s.talk)$('status').textContent=(s.demo?'Demo accounts. ':'')+(s.status.join('. ')||'Type below');
     document.title=s.pending.length?'Jarvis needs you':'Jarvis';
   }catch(e){if(e.message)$('status').textContent='Not running'}
@@ -302,7 +304,7 @@ $('stop').onclick=async()=>{if(!paused){await call('/api/stop',{});return poll()
 const page=p=>{for(const b of $('tabs').querySelectorAll('[role=tab]')){b.setAttribute('aria-selected',b.dataset.p===p);$(b.dataset.p).hidden=b.dataset.p!==p}if(p==='log')$('log').scrollTop=1e9};
 $('tabs').onclick=e=>{if(e.target.dataset.p)page(e.target.dataset.p)};
 const side=on=>{$('side').classList.toggle('open',on);document.body.classList.toggle('side',on)};
-$('more').onclick=()=>{side(true);page('log')};$('shut').onclick=()=>side(false);
+$('more').onclick=()=>{$('look').hidden=true;$('eye').setAttribute('aria-expanded',false);side(true);page('log')};$('report').onclick=async e=>{const b=e.currentTarget;const r=await call('/api/report',{});try{await navigator.clipboard.writeText(r.report);b.textContent='Copied'}catch{b.textContent='Could not copy'}setTimeout(()=>b.textContent='Copy report',2500)};$('shut').onclick=()=>side(false);
 for(const [id,what] of [['s_listen','listen'],['s_speak','speak'],['s_initiative','initiative'],['s_login','login']])$(id).onclick=async()=>{await talk(what);poll()};
 const choose=on=>{$('look').hidden=!on;$('eye').setAttribute('aria-expanded',on)};
 $('eye').onclick=()=>choose($('look').hidden);

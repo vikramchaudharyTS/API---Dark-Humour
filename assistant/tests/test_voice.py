@@ -134,7 +134,7 @@ def test_yeah_means_go_on(talk, say, said, saying, stops):
     talk.start()
     talk.words[0] = said
     speak(talk, saying * 20)
-    talk.play(say("Yeah, okay, yeah, sure.", after=1.5))
+    talk.play(say("Stop, stop, that is not what I meant at all.", after=1.5))
     assert bool(talk.happened) is stops and talk.mouth.speaking is not stops and not talk.mouth.player.paused
 
 

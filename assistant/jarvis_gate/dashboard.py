@@ -34,7 +34,7 @@ class Dashboard:
         self._key, self._key_until = "", 0.0
         self.session_hours = SESSION_HOURS
         # filled in by the desktop app
-        self.live = self.details = self.on_typed = self.control = None
+        self.live = self.details = self.on_typed = self.control = self.report = None
         self.hosts = {f"127.0.0.1:{self.config.dashboard_port}", f"localhost:{self.config.dashboard_port}", *self.config.dashboard_hosts}
 
     def start(self) -> ThreadingHTTPServer:
@@ -217,6 +217,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._reply(200, {"message": "ok"}, self.panel.first_pin(str(body.get("code", "")), str(body.get("pin", ""))))
             if not self.panel.signed_in(self._token()):
                 return self._reply(401, {"error": "sign in"})
+            if self.path == "/api/report":  # for the owner to copy when something doesn't work
+                return self._reply(200, {"report": self.panel.report() if self.panel.report else "Nothing to report."})
             self._reply(200, self.panel.post(self.path, body))
         except Refused as err:
             self._reply(409, {"error": str(err)})

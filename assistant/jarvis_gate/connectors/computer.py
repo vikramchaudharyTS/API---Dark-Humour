@@ -131,9 +131,19 @@ class Computer:
 
     def installed(self, fresh: bool = False) -> list[dict]:
         """What the Start menu knows, Store apps included. Asking Windows takes seconds, so it is remembered."""
+        kept = self._cfg.data_dir / "apps.json"
+        if not fresh and not self._apps:
+            try:
+                self._apps = json.loads(kept.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
         if fresh or not self._apps:
             found = json.loads(_capture(powershell("ConvertTo-Json -Compress @(Get-StartApps | Select-Object Name, AppID)")))
             self._apps = found if isinstance(found, list) else [found]
+            try:
+                kept.write_text(json.dumps(self._apps), encoding="utf-8")
+            except OSError:
+                pass
         return self._apps
 
     def _pick(self, name: str) -> dict:
