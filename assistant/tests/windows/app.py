@@ -35,6 +35,14 @@ def picture(name):
     print(f"PICTURE {name} {base64.b64encode(small.getvalue()).decode()}", flush=True)
 
 
+def drawn():
+    """Something bright inside its window, so the page is there."""
+    box = (ctypes.c_long * 4)()
+    user.GetWindowRect(ctypes.c_void_p(user.FindWindowW(None, "Jarvis")), box)
+    inside = ImageGrab.grab((box[0] + 30, box[1] + 60, box[2] - 30, box[3] - 30)).convert("L")
+    return sum(inside.histogram()[120:]) > 1000
+
+
 def windows():
     titles, text = [], ctypes.create_unicode_buffer(300)
     each = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
@@ -89,7 +97,10 @@ app, command, env, log = start()
 reply = until(answers, 60)
 check("asks for a first PIN", bool(reply) and reply["setup"] is True)
 check("the window opens", until(lambda: "Jarvis" in windows(), 30))
-time.sleep(8)
+began = time.time()
+check("and shows its page", until(drawn, 60))
+print(f"         after {time.time() - began:.1f} s")
+time.sleep(2)
 picture("first")
 handle = user.FindWindowW(None, "Jarvis")
 user.PostMessageW(ctypes.c_void_p(handle), 0x10, 0, 0)  # the cross
@@ -107,8 +118,8 @@ check("its helper programs stop with it", "pocket-tts" not in helpers)
 
 print("== with a PIN, everything downloaded")
 app, command, env, log = start("correct horse")
-check("the window opens", until(lambda: "Jarvis" in windows(), 60))
-time.sleep(8)
+check("the window opens and shows its page", until(lambda: "Jarvis" in windows() and drawn(), 60))
+time.sleep(4)
 picture("getting-ready")
 folder = log.parent
 check("voice and hearing arrive", until(lambda: (folder / "speech/parakeet-v3/config.json").exists() and (folder / "voice/voice.log").exists(), 240))
