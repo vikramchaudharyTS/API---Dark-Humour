@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   look:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     env: {GH: "${{ github.token }}"}
     steps:
       - uses: actions/checkout@v4
-      - run: python -X utf8 -u .github/lab.py
+      - run: python3 -u .github/lab.py
