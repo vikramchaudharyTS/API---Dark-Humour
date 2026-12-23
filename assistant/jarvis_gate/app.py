@@ -116,13 +116,14 @@ def build(config: Config, store: Store | None = None, desk=None) -> Gate:
     previews["pc.open"] = lambda what, browser="": f"Open {what}{f' in {browser.title()}' if browser else ''}.{more}"
     previews["pc.look"] = lambda window="", find="": f"Look at what's on your screen{on(window)}.{more}"
     previews["pc.click"] = lambda target, kind, at, window, how="left", what="": f"{'Double-click' if how == 'double' else 'Right-click' if how == 'right' else 'Click'} the {kind} “{target or what or 'without a name'}”{on(window)}.{more}"
+    previews["pc.drag"] = lambda start, end: f"Drag “{start['target'] or 'something without a name'}” onto “{end['target'] or 'an empty place'}”{on(start.get('window'))}.{more}"
     previews["pc.type"] = lambda text, into, enter=False: f"Type this{' into “' + into['target'] + '”' if into.get('target') else ''}{on(into.get('window'))}{' and press enter' if enter else ''}:\n\n{text}{more}"
     previews["pc.folder"] = lambda path="", sort="": f"Look at {path or 'the open folder'} in File Explorer{f', sorted by {sort}' if sort else ''}.{more}"
     previews["pc.key"] = lambda keys, times=1, window="": f"Press {keys}{f' {times} times' if times > 1 else ''}{on(window)}.{more}"
 
     gate = Gate(config, store, handlers, previews)
     if hands:
-        gate.prepare = {"pc.click": hands.prepare_click, "pc.type": hands.prepare_type, "pc.key": hands.prepare_key}
+        gate.prepare = {"pc.click": hands.prepare_click, "pc.type": hands.prepare_type, "pc.key": hands.prepare_key, "pc.drag": hands.prepare_drag}
     gate.eyes = eyes
     eyes.allowed = lambda source: gate.allowed("eyes.camera" if source == "camera" else "eyes.screen")
     eyes.on_change = lambda source: (store.audit("eyes", watching=NAMES.get(source, "nothing")), gate.tell_brain("eyes"))

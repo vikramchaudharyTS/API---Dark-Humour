@@ -28,6 +28,7 @@ PAGES = {
     "playing": ("Friends - Netflix", [thing("text", "Now playing Friends", 1), thing("button", "Pause", 2)]),
     "https://shop.example/checkout": ("Checkout - Shop", [thing("button", "Continue", 1), thing("button", "Place your order", 2), thing("button", "", 3)]),
     "https://shop.example": ("Shop", [thing("button", "Place your order", 2), thing("button", "Continue shopping", 3), thing("link", "Delete account", 4), thing("link", "Order history", 5)]),
+    "https://wallet.example": ("Wallet", [thing("text", "Slide to pay", 1), thing("item", "Old notes.txt", 2), thing("item", "Recycle Bin", 3), thing("item", "Pictures", 4)]),
     "https://chat.example": ("general - Acme - Slack", [thing("field", "Message general", 1), thing("field", "Search", 2)]),
 }
 LINKS = {"unofficial Vikram": "home", "Friends": "friends", "Resume": "playing"}
@@ -147,6 +148,7 @@ def test_he_goes_to_the_slack_that_is_already_open(allowed, desk):
 @pytest.mark.parametrize("page,action,args", [
     ("https://shop.example", "pc.click", {"target": "Place your order"}), ("https://shop.example", "pc.click", {"target": "200,220", "what": "continue"}),
     ("https://shop.example", "pc.click", {"target": "Delete account"}), ("https://shop.example/checkout", "pc.click", {"target": "Continue"}),
+    ("https://wallet.example", "pc.drag", {"start": "Slide to pay", "end": "Pictures"}), ("https://wallet.example", "pc.drag", {"start": "Old notes.txt", "end": "Recycle Bin"}),
     ("https://chat.example", "pc.type", {"text": "hi all", "into": "Message general", "enter": True}), ("https://chat.example", "pc.type", {"text": "hi\n", "into": "Message general"}),
     ("https://shop.example", "pc.key", {"keys": "delete"}),
 ])
@@ -166,7 +168,7 @@ def test_what_matters_asks_every_time(gate, allowed, settle, desk, page, action,
 
 
 @pytest.mark.parametrize("page,action,args", [
-    ("https://shop.example", "pc.click", {"target": "Continue shopping"}), ("https://shop.example", "pc.click", {"target": "Order history"}), ("https://chat.example", "pc.type", {"text": "invoices", "into": "Search", "enter": True}),
+    ("https://wallet.example", "pc.drag", {"start": "Old notes.txt", "end": "Pictures"}), ("https://shop.example", "pc.click", {"target": "Continue shopping"}), ("https://shop.example", "pc.click", {"target": "Order history"}), ("https://chat.example", "pc.type", {"text": "invoices", "into": "Search", "enter": True}),
     ("https://chat.example", "pc.type", {"text": "a draft", "into": "Message general"}), ("https://shop.example", "pc.key", {"keys": "f5"}), ("https://shop.example", "pc.scroll", {}), ("https://shop.example", "pc.window", {"title": "Shop", "do": "maximize"}),
 ])
 def test_what_does_not_matter_just_happens(allowed, desk, page, action, args):

@@ -32,6 +32,7 @@ MONEY = re.compile(r"\b(?:check ?out|payments?|pay\.|billing|net ?banking|paypal
 MESSAGE = re.compile(r"\b(?:message|reply|comment|post|tweet|whats happening|mail|chat|say something|send)\b", re.IGNORECASE)
 COMMANDS = {"cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "openconsole", "conhost", "wsl", "bash", "mintty", "regedit", "putty", "taskschd", "mmc"}
 COMMAND = re.compile(r"\b(?:powershell|pwsh|cmd(?:\.exe)?(?: |$)|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|msiexec|javascript:|reg (?:add|delete))", re.IGNORECASE)
+BIN = re.compile(r"\b(?:recycle bin|bin|trash|rubbish|garbage)\b", re.IGNORECASE)
 ADDRESS = re.compile(r"(?:https?://)?(?:[\w-]+\.)+[a-z]{2,24}(?::\d+)?(?:[/?#]\S*)?|https?://\S+", re.IGNORECASE)
 PLACE = re.compile(r"\W*(\d{1,4})\s*[,;/ ]\s*(\d{1,4})\W*")
 SAYS = "This one matters, so I ask every time: "
@@ -303,6 +304,16 @@ class Hands:
             why = SAYS + "this can run a command on your PC."
         return {"keys": "+".join(names), "times": times, "window": self._window.title}, why
 
+    def prepare_drag(self, start: str, end: str) -> tuple[dict, str]:
+        """"Slide to pay", or a file onto the bin: dragging can matter just as much as pressing."""
+        first, second = self._find(start), self._find(end)
+        why = self._why(first) or self._why(second)
+        if slide := next((t for t in (first, second) if not why and matters(t.words)), None):  # on a slider the words are often plain text
+            why = SAYS + f"“{_short(slide.words, 60)}”."
+        elif not why and BIN.search(second.words):
+            why = SAYS + "this deletes something."
+        return {"start": self._pin_down(first), "end": self._pin_down(second)}, why
+
     @staticmethod
     def _names(keys: str) -> list[str]:
         keys = keys.strip().casefold()
@@ -365,10 +376,9 @@ class Hands:
         self._desk.scroll(x, y, direction, 6 * pages)
         return self._after(f"Scrolled {direction}.")
 
-    def drag(self, start: str, end: str) -> dict:
-        first, second = self._find(start).middle, self._find(end).middle
-        self._desk.activate(self._window)
-        self._desk.drag(first, second)
+    def drag(self, start: dict, end: dict) -> dict:
+        self._go(start["window"])
+        self._desk.drag(self._where_now(start), self._where_now(end))
         return self._after("Dragged it.")
 
     def window(self, title: str, do: str = "front") -> dict:
