@@ -125,6 +125,21 @@ check("the window opens and shows its page", until(lambda: "Jarvis" in windows()
 time.sleep(4)
 picture("getting-ready")
 folder = log.parent
+from jarvis_brain.gate_client import GateClient  # noqa: E402
+from jarvis_gate import config as settings  # noqa: E402
+request = urllib.request.Request("http://127.0.0.1:8765/api/login", json.dumps({"pin": "correct horse"}).encode(), {"Content-Type": "application/json"})
+with urllib.request.urlopen(request) as answer:
+    cookie = answer.headers["Set-Cookie"].split(";")[0]
+state = json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8765/api/state", headers={"Cookie": cookie})))
+check("after updating from the first version he can watch the screens and the webcam", state["eyes"]["screen"] and state["eyes"]["camera"])
+os.environ["LOCALAPPDATA"] = str(folder.parent)
+mine = settings.load(folder)
+actions = {item["action"] for item in GateClient(mine.socket, str(mine.token_file)).call("manifest")}
+check("and use the PC", {"pc.open", "pc.look", "pc.click", "pc.type", "pc.folder", "eyes.screen", "eyes.camera", "files.move"} <= actions)
+check("the owner's downloads can be read", any(str(p).endswith("Downloads") for p in mine.readable_roots))
+report = json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8765/api/report", b"{}", {"Cookie": cookie, "Content-Type": "application/json"})))["report"]
+check("the report can be copied", "Screens and PC control: on" in report)
+print("    report:", report.splitlines()[:8])
 check("voice and hearing arrive", until(lambda: (folder / "speech/parakeet-v3/config.json").exists() and (folder / "voice/voice.log").exists(), 240))
 print("    files:", [(str(p.relative_to(folder)), p.stat().st_size) for part in ("speech", "voice") for p in (folder / part).rglob("*") if p.is_file()][:20])
 time.sleep(12)
