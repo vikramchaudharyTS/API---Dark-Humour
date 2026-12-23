@@ -55,13 +55,18 @@ class Mouth:
                     self._on_finished(text)
 
 
-def _voice():
+def _voice(file: str = ""):
+    """A function that says something out loud (or into a sound file, to test it without speakers)."""
     if sys.platform == "win32":
         import comtypes
         import comtypes.client
 
         comtypes.CoInitialize()
         voice = comtypes.client.CreateObject("SAPI.SpVoice", dynamic=True)
+        if file:
+            out = comtypes.client.CreateObject("SAPI.SpFileStream", dynamic=True)
+            out.Open(file, 3)
+            voice.AudioOutputStream = out
 
         def speak(text, hush):
             voice.Speak(text, 1 | 16)  # in the background, plain text

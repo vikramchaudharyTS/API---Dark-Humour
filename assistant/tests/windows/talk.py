@@ -111,7 +111,7 @@ def show(what, text):
     real_show(what, text)
 
 
-jarvis._show = jarvis.model._show = show
+jarvis._show, jarvis.model._show = show, lambda text: show("model", text)
 print("== Getting ready", flush=True)
 began = time.time()
 jarvis.start()
@@ -172,13 +172,10 @@ try:
     win.start_at_login(False)
     check("and off", not win.starts_at_login())
 
-    from jarvis_voice import mouth
-    try:
-        began = time.time()
-        mouth._voice()("Testing one two three.", threading.Event())
-        print(f"  Windows voice: spoke for {time.time() - began:.1f} s")
-    except Exception as err:
-        print("  Windows voice:", type(err).__name__, err)
+    from jarvis_voice.mouth import _voice
+    spoken = work / "spoken.wav"  # this machine has no speakers
+    _voice(str(spoken))("Testing one two three.", threading.Event())
+    check("the Windows voice speaks", spoken.exists() and spoken.stat().st_size > 20_000)
 finally:
     print("FAILED:" if failures else "ALL GOOD", ", ".join(failures))
     sys.stdout.flush()
